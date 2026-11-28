@@ -1,7 +1,7 @@
 /**
  * Phase 4.10 recommendation → appointment HITL. No live database.
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { ConflictError, NotFoundError, TenantAccessError, ValidationError } from "@/lib/errors";
 import type { AiSalesRecommendation, ConversationWithLead, Lead, Message } from "@/lib/db/types";
 import type { AiPipelineSnapshot } from "@/modules/ai/types";
@@ -227,6 +227,8 @@ const gateInput = {
 
 describe("requestAppointmentHitlFromRecommendation", () => {
   beforeEach(() => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-08-22T09:30:00.000Z"));
     vi.clearAllMocks();
     vi.mocked(getCurrentAiSalesRecommendation).mockResolvedValue(recommendation());
     vi.mocked(getLatestInboundMessageId).mockResolvedValue(INBOUND);
@@ -246,6 +248,10 @@ describe("requestAppointmentHitlFromRecommendation", () => {
     });
     vi.mocked(loadAiToolActionByInboundHash).mockResolvedValue(storedAction);
     vi.mocked(getAiToolAction).mockResolvedValue(actionWithLead);
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it("creates a pending appointment HITL from a validated human startsAt", async () => {
