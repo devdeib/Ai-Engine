@@ -10,7 +10,7 @@ vi.mock("@/lib/supabase/server", () => ({
 
 import { createClient } from "@/lib/supabase/server";
 import { redirect } from "next/navigation";
-import { signUpAction } from "@/modules/auth/actions";
+import { signInAction, signUpAction } from "@/modules/auth/actions";
 
 function form(fields: Record<string, string>): FormData {
   const data = new FormData();
@@ -66,5 +66,46 @@ describe("signUpAction", () => {
       options: { data: { full_name: validSignup.fullName } },
     });
     expect(redirect).toHaveBeenCalledWith("/dashboard");
+  });
+});
+
+describe("signInAction", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("signs in with email and password", async () => {
+    const signInWithPassword = vi.fn().mockResolvedValue({ error: null });
+    vi.mocked(createClient).mockResolvedValue({
+      auth: { signInWithPassword },
+    } as never);
+
+    await signInAction(
+      {},
+      form({ email: "pilot@example.com", password: "long-enough-password" })
+    );
+
+    expect(signInWithPassword).toHaveBeenCalledWith({
+      email: "pilot@example.com",
+      password: "long-enough-password",
+    });
+    expect(redirect).toHaveBeenCalledWith("/dashboard");
+  });
+
+  it("keeps a failed login on the form without a session redirect", async () => {
+    const signInWithPassword = vi.fn().mockResolvedValue({
+      error: { message: "Invalid login credentials" },
+    });
+    vi.mocked(createClient).mockResolvedValue({
+      auth: { signInWithPassword },
+    } as never);
+
+    const result = await signInAction(
+      {},
+      form({ email: "pilot@example.com", password: "wrong-password" })
+    );
+
+    expect(result).toEqual({ error: "Invalid email or password" });
+    expect(redirect).not.toHaveBeenCalled();
   });
 });
