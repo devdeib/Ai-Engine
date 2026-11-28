@@ -8,7 +8,7 @@ Phase 3 adds the confirmation route and password setup page. Hosted Supabase set
 
 1. The email link opens `GET /auth/confirm?token_hash=...&type=invite` or `type=recovery`.
 2. The route accepts only `invite` and `recovery`. Any other type, a missing hash, or an over-long hash is rejected before Auth is called.
-3. `verifyOtp({ token_hash, type })` runs on the server Supabase client. That client writes the session through the existing SSR cookie adapter (`httpOnly` cookies).
+3. `verifyOtp({ token_hash, type })` runs on a route-handler Supabase client. `setAll` writes the session cookies and the library's `Cache-Control: private` header onto the same `NextResponse` that redirects to `/auth/set-password`. Cookies set only through `cookies()` from `next/headers` are not used for this redirect, because that store is not the response being returned.
 4. Success redirects to `/auth/set-password` with the token removed from the URL.
 5. The password page requires that session. `updateUser({ password })` stores the password the person types. Success redirects to `/dashboard`.
 6. Failure redirects to `/auth/confirm/error?reason=expired|invalid|missing|unsupported`. The token hash is not copied into that URL and is not logged.
@@ -23,6 +23,7 @@ Phase 3 adds the confirmation route and password setup page. Hosted Supabase set
 | `src/app/(auth)/auth/set-password/page.tsx` | Password form, only with a session |
 | `src/components/auth/set-password-form.tsx` | Password and confirmation fields |
 | `src/modules/auth/confirm-link.ts` | Query parsing and `verifyOtp` |
+| `src/modules/auth/confirm-session.ts` | Attaches SSR session cookies to the redirect response |
 | `src/modules/auth/set-password.ts` | Password validation and `updateUser` |
 
 ## Security decisions
@@ -54,19 +55,23 @@ Recovery:
 
 `{{ .ConfirmationURL }}` is intentionally unused.
 
+## Vercel Preview
+
+The Preview deployment for commit `e9e0813` failed at 3:06 PM (Asia/Riyadh). GitHub records the state as failure and points at `npx vercel inspect dpl_rj9VeSB7r9oQNdGFjGpF6kK8QwfR --logs`. This environment has no Vercel token. The deployment URL redirects to Vercel SSO, so the build log was not readable. Production settings were not changed and Production was not deployed.
+
+The same commit builds locally with `next build`. The failure is therefore not a TypeScript error that this workspace can reproduce. The exact Preview error remains unknown.
+
 ## Verification
 
-Auth tests: 27 passed, covering invitation, recovery, expired, invalid, missing hash, unsupported type, password update success and failure, SSR cookie writes, anonymous dashboard denial, and existing login.
+Auth tests cover invitation, recovery, expired, invalid, missing hash, and unsupported type. The confirm route test reads `Set-Cookie` on the redirect response: both session cookies are present, `HttpOnly` is set, `Cache-Control` includes `private`, and the token hash is absent from the `Location` header. Password update success and failure, anonymous dashboard denial, and existing login are covered.
 
 `npx tsc --noEmit` passed.
 
-ESLint passed on the files in this change.
-
-`npm run lint` (`next lint`) exits immediately with `Invalid project directory provided, no such directory: .../lint`. That script already does not match Next.js 16.3.1. It was not changed.
+`npm run lint` is now `eslint .`. Next.js 16.3.1 rejects `next lint` (`Invalid project directory provided .../lint`). ESLint exits 0. One existing warning remains in `scripts/smoke-phase-43.test.ts` (`no-console`). It was not introduced here.
 
 `next build` succeeded. The output includes `/auth/confirm`, `/auth/confirm/error`, and `/auth/set-password`. The build used placeholder public env values in the shell, not the production keys.
 
-Full Vitest: 2293 passed, 8 failed. All 8 are in `src/modules/ai/recommendation/appointment-request.test.ts`. The fixture `expires_at` is `2026-09-23T10:00:00.000Z`, which is now in the past, so a pending action is treated as expired. Those tests were not part of this change.
+Full Vitest: 2301 passed, 0 failed. The eight appointment failures were the fixture `expires_at` of `2026-09-23`, which is now in the past, so a pending action was treated as expired. That describe block now freezes time at `2026-08-22T09:30:00.000Z`. Production appointment logic was not changed.
 
 ## Still waiting for approval
 

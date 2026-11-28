@@ -1,5 +1,4 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { createClient } from "@/lib/supabase/server";
 import { logger } from "@/lib/logger";
 import {
   confirmAuthLink,
@@ -7,6 +6,7 @@ import {
   parseConfirmQuery,
   type ConfirmFailureReason,
 } from "@/modules/auth/confirm-link";
+import { createConfirmSessionClient } from "@/modules/auth/confirm-session";
 
 export const dynamic = "force-dynamic";
 
@@ -18,8 +18,8 @@ function failureRedirect(request: NextRequest, reason: ConfirmFailureReason) {
 /**
  * GET /auth/confirm?token_hash&type
  * Email clients open this URL. Verification runs here so the one-time
- * token is not spent by prefetching /auth/v1/verify, and the SSR client
- * can store the session cookie.
+ * token is not spent by prefetching /auth/v1/verify. Session cookies are
+ * attached to the redirect response.
  */
 export async function GET(request: NextRequest) {
   const parsed = parseConfirmQuery(request.nextUrl.searchParams);
@@ -27,7 +27,10 @@ export async function GET(request: NextRequest) {
     return failureRedirect(request, parsed.reason);
   }
 
-  const supabase = await createClient();
+  const success = NextResponse.redirect(
+    new URL("/auth/set-password", request.url)
+  );
+  const supabase = createConfirmSessionClient(request, success);
   const result = await confirmAuthLink(supabase, {
     tokenHash: parsed.tokenHash,
     type: parsed.type,
@@ -38,5 +41,5 @@ export async function GET(request: NextRequest) {
     return failureRedirect(request, result.reason);
   }
 
-  return NextResponse.redirect(new URL("/auth/set-password", request.url));
+  return success;
 }
