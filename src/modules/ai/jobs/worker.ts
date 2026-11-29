@@ -54,6 +54,14 @@ async function drainDueAiJobs(
 
   for (const job of jobs) {
     recordStage(job.inbound_message_id, "ai_job_claimed");
+    const createdAtMs = Date.parse(job.created_at);
+    if (Number.isFinite(createdAtMs)) {
+      logger.info("AI_JOB_QUEUE_WAIT", {
+        organizationId: job.organization_id,
+        traceId: job.inbound_message_id,
+        queueWaitMs: Math.max(0, Date.now() - createdAtMs),
+      });
+    }
     await executeClaimedJob(job);
   }
 

@@ -246,8 +246,8 @@ describe("processConversationMessage tool loop", () => {
       messageId: AI_MSG_ID,
       activityId: ACTIVITY_ID,
     });
-    expect(generateResponse).toHaveBeenCalledTimes(2);
-    const first = generateResponse.mock.calls[0]?.[0];
+    expect(generateResponse).toHaveBeenCalledTimes(3);
+    const first = generateResponse.mock.calls[1]?.[0];
     expect(first?.tools?.map((tool) => tool.name)).toEqual([
       "get_lead_context",
       "get_conversation_history",
@@ -258,7 +258,7 @@ describe("processConversationMessage tool loop", () => {
       "record_customer_facts",
     ]);
     expect(JSON.stringify(first?.tools)).not.toContain("organizationId");
-    const second = generateResponse.mock.calls[1]?.[0];
+    const second = generateResponse.mock.calls[2]?.[0];
     expect(second?.history).toEqual([
       expect.objectContaining({ role: "assistant" }),
       expect.objectContaining({
@@ -335,7 +335,7 @@ describe("processConversationMessage tool loop", () => {
 
     await processConversationMessage(ORG_A, CONV_1, { kind: "operator", userId: USER_1 }, { provider });
     expect(getLead).not.toHaveBeenCalled();
-    const toolResult = generateResponse.mock.calls[1]?.[0]?.history?.[1];
+    const toolResult = generateResponse.mock.calls[2]?.[0]?.history?.[1];
     expect(toolResult).toEqual(
       expect.objectContaining({
         role: "tool",
@@ -464,8 +464,8 @@ describe("processConversationMessage tool loop", () => {
     });
 
     expect(executeRecordCustomerFacts).toHaveBeenCalledTimes(1);
-    expect(generateResponse).toHaveBeenCalledTimes(2);
-    const second = generateResponse.mock.calls[1]?.[0];
+    expect(generateResponse).toHaveBeenCalledTimes(3);
+    const second = generateResponse.mock.calls[2]?.[0];
     const toolResult = second?.history?.[1];
     expect(toolResult).toEqual(
       expect.objectContaining({

@@ -206,14 +206,34 @@ function buildOpenAiRequestBody(
 ): Record<string, unknown> {
   const body: Record<string, unknown> = {
     model,
-    temperature: 0.5,
-    max_tokens: maxTokens,
+    temperature: input.temperature ?? 0.5,
+    max_tokens: input.maxOutputTokens ?? maxTokens,
     messages: [
       { role: "system", content: input.systemPrompt },
-      { role: "user", content: buildSalesAgentUserMessage(input.context) },
+      {
+        role: "user",
+        content: input.userMessage ?? buildSalesAgentUserMessage(input.context),
+      },
       ...mapHistoryToOpenAiMessages(input.history ?? []),
     ],
   };
+  if (input.responseFormat === "domain_decision") {
+    body.response_format = {
+      type: "json_schema",
+      json_schema: {
+        name: "real_estate_domain_v1",
+        strict: true,
+        schema: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            decision: { type: "string", enum: ["in_scope", "out_of_scope"] },
+          },
+          required: ["decision"],
+        },
+      },
+    };
+  }
   if (input.tools && input.tools.length > 0) {
     body.tools = input.tools.map(toOpenAiTool);
     body.tool_choice = "auto";
