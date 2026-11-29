@@ -172,6 +172,11 @@ export interface AiProviderRequest {
   context: AiContext;
   tools?: AiToolDescriptor[];
   history?: AiProviderHistoryItem[];
+  /** Replaces the sales user payload when set. Not a system prompt. */
+  userMessage?: string;
+  maxOutputTokens?: number;
+  temperature?: number;
+  responseFormat?: "domain_decision";
   /** Latency trace correlation ID (inbound message ID). Not sent to LLM. */
   _traceId?: string;
   /** Human-readable purpose label for this call. Not sent to LLM. */

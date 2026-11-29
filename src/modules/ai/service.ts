@@ -26,6 +26,10 @@ import { aiResponseGeneratedContent } from "@/modules/leads/activities/activity-
 import { buildAiContext } from "@/modules/ai/context";
 import { decideAiAction } from "@/modules/ai/decisions";
 import { getSalesAgentPrompt } from "@/modules/ai/prompts";
+import {
+  assessRealEstateDomain,
+  REAL_ESTATE_DOMAIN_REFUSAL,
+} from "@/modules/ai/domain/gate";
 import { createAiProvider } from "@/modules/ai/providers";
 import {
   normalizeProviderTurn,
@@ -194,17 +198,41 @@ export async function processConversationMessage(
   }
 
   if (traceId) recordStage(traceId, "context_construction_start");
-  const context = await buildAiContext({
-    organizationId,
-    userId,
-    conversationId,
-    inboundMessageId: decision.inboundMessageId,
-    preloadedConversation: conversation,
-    preloadedMessages: messages,
-  });
-  if (traceId) recordStage(traceId, "context_construction_done");
-  const prompt = getSalesAgentPrompt();
   const provider = options.provider ?? createAiProvider();
+  const latestInbound = messages.find(
+    (message) => message.id === decision.inboundMessageId
+  );
+  const contextStarted = Date.now();
+  const [context, domainGate] = await Promise.all([
+    buildAiContext({
+      organizationId,
+      userId,
+      conversationId,
+      inboundMessageId: decision.inboundMessageId,
+      preloadedConversation: conversation,
+      preloadedMessages: messages,
+    }),
+    assessRealEstateDomain(provider, {
+      recentMessages: messages.slice(-6).map((message) => ({
+        direction: message.direction,
+        body: message.body,
+      })),
+      latestBody: latestInbound?.body ?? "",
+      traceId: traceId ?? undefined,
+    }),
+  ]);
+  const contextLoadMs = Date.now() - contextStarted;
+  if (traceId) recordStage(traceId, "context_construction_done");
+  if (traceId) {
+    logger.info("DOMAIN_GATE", {
+      organizationId,
+      traceId,
+      decision: domainGate.decision,
+      durationMs: domainGate.durationMs,
+      contextLoadMs,
+    });
+  }
+  const prompt = getSalesAgentPrompt();
   const tools = listAiToolDescriptors();
   const history: AiProviderHistoryItem[] = [];
   const toolContext: AiToolContext = {
@@ -220,11 +248,18 @@ export async function processConversationMessage(
   let toolCallCount = 0;
   let body: string;
   let openaiCallIndex = 0;
+  let modelMs = 0;
+  let toolMs = 0;
+  const salesStarted = Date.now();
 
-  for (;;) {
+  if (domainGate.decision === "out_of_scope") {
+    body = REAL_ESTATE_DOMAIN_REFUSAL;
+    if (traceId) recordStage(traceId, "domain_refused");
+  } else for (;;) {
     openaiCallIndex += 1;
     const callPurpose = openaiCallIndex === 1 ? "sales_agent" : `sales_agent_after_tool_${openaiCallIndex - 1}`;
     if (traceId) recordStage(traceId, `openai_request_${openaiCallIndex}_start`);
+    const modelStarted = Date.now();
     const generated = await provider.generateResponse({
       systemPrompt: prompt.systemPrompt,
       promptVersion: prompt.version,
@@ -234,6 +269,7 @@ export async function processConversationMessage(
       _traceId: traceId ?? undefined,
       _tracePurpose: callPurpose,
     });
+    modelMs += Date.now() - modelStarted;
     if (traceId) recordStage(traceId, `openai_response_${openaiCallIndex}_received`);
     const turn = normalizeProviderTurn(generated);
 
@@ -249,7 +285,9 @@ export async function processConversationMessage(
     }
 
     if (traceId) recordStage(traceId, `tool_execution_start_${turn.name}`);
+    const toolStarted = Date.now();
     const result = await runAiToolCall(turn, toolContext);
+    toolMs += Date.now() - toolStarted;
     if (traceId) recordStage(traceId, `tool_execution_done_${turn.name}`);
     history.push({ role: "assistant", turn });
     history.push({
@@ -259,6 +297,7 @@ export async function processConversationMessage(
       result,
     });
   }
+  const salesLoopMs = Date.now() - salesStarted;
 
   /* ------------------------------------------------------------------ */
   /* Persist the AI message and enqueue delivery BEFORE advisory work.   */
@@ -359,11 +398,24 @@ export async function processConversationMessage(
     conversationId,
     traceId: traceId ?? "no-trace",
   });
+  const deliveryStarted = Date.now();
   await processDueChannelDeliveryJobs({
     organizationId,
     useAdminClient: true,
   });
+  const deliveryDrainMs = Date.now() - deliveryStarted;
   if (traceId) recordStage(traceId, "customer_delivery_drain_done");
+  logger.info("AI_TURN_TIMING", {
+    organizationId,
+    traceId: traceId ?? "no-trace",
+    domainGateMs: domainGate.durationMs,
+    contextLoadMs,
+    modelMs,
+    toolMs,
+    salesLoopMs,
+    deliveryDrainMs,
+    domainDecision: domainGate.decision,
+  });
   logger.info("CUSTOMER_DELIVERY_COMPLETED", {
     organizationId,
     conversationId,

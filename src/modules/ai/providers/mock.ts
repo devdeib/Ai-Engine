@@ -30,12 +30,22 @@ export class MockAiProvider implements AiProvider {
   constructor(
     private readonly cannedText?: string,
     private readonly script: AiProviderTurn[] = [],
-    private readonly analysis: unknown = MOCK_SALES_ANALYSIS
+    private readonly analysis: unknown = MOCK_SALES_ANALYSIS,
+    private readonly domainDecision: "in_scope" | "out_of_scope" | "malformed" = "in_scope"
   ) {}
 
   async generateResponse(
-    _input: AiProviderRequest
+    input: AiProviderRequest
   ): Promise<AiProviderResponse> {
+    if (input.promptVersion === "real-estate-domain-v1") {
+      if (this.domainDecision === "malformed") {
+        return { type: "text", text: "4" };
+      }
+      return {
+        type: "text",
+        text: JSON.stringify({ decision: this.domainDecision }),
+      };
+    }
     if (this.scriptIndex < this.script.length) {
       const turn = this.script[this.scriptIndex];
       this.scriptIndex += 1;
