@@ -71,10 +71,16 @@ describe("claimAiExecutionJobs", () => {
     expect(claimed).toEqual([job]);
   });
 
-  it("returns an empty list when the RPC errors without leaking SQL", async () => {
+  it("returns an empty list and preserves a PostgREST code", async () => {
     const rpc = vi.fn().mockResolvedValue({
       data: null,
-      error: { code: "PGRST202", message: "function does not exist" },
+      error: {
+        code: "PGRST202",
+        message: "function does not exist",
+        details: "claim_ai_execution_jobs",
+        hint: "reload schema",
+      },
+      status: 404,
     });
     vi.mocked(createClient).mockResolvedValue({
       rpc,
@@ -83,15 +89,75 @@ describe("claimAiExecutionJobs", () => {
     await expect(
       claimAiExecutionJobs({ limit: 5, organizationId: ORG_A })
     ).resolves.toEqual([]);
-    expect(logger.error).toHaveBeenCalledWith(
-      "Failed to claim AI execution jobs",
-      expect.objectContaining({
-        organizationId: ORG_A,
-        code: "PGRST202",
-      })
+    expect(logger.error).toHaveBeenCalledWith("Failed to claim AI execution jobs", {
+      organizationId: ORG_A,
+      operation: "ai_job_claim",
+      code: "PGRST202",
+      codeMissing: false,
+      httpStatus: 404,
+      safeMessage: "function does not exist",
+    });
+    const logged = JSON.stringify(vi.mocked(logger.error).mock.calls);
+    expect(logged).not.toContain("claim_ai_execution_jobs");
+    expect(logged).not.toContain("reload schema");
+    expect(logged).not.toContain("INTERNAL_ERROR");
+  });
+
+  it("logs a missing RPC code as null and redacts credential text", async () => {
+    const token = "123456:AA" + "q".repeat(30);
+    const rpc = vi.fn().mockResolvedValue({
+      data: null,
+      error: {
+        message: `Invalid API key ${token}`,
+        details: "raw-detail",
+        hint: "raw-hint",
+      },
+      status: 401,
+    });
+    vi.mocked(createClient).mockResolvedValue({
+      rpc,
+    } as unknown as Awaited<ReturnType<typeof createClient>>);
+
+    await expect(claimAiExecutionJobs({ limit: 1 })).resolves.toEqual([]);
+    expect(logger.error).toHaveBeenCalledWith("Failed to claim AI execution jobs", {
+      organizationId: undefined,
+      operation: "ai_job_claim",
+      code: null,
+      codeMissing: true,
+      httpStatus: 401,
+      safeMessage: null,
+    });
+    const logged = JSON.stringify(vi.mocked(logger.error).mock.calls);
+    expect(logged).not.toContain(token);
+    expect(logged).not.toContain("raw-detail");
+    expect(logged).not.toContain("raw-hint");
+    expect(logged).not.toContain("INTERNAL_ERROR");
+  });
+
+  it("treats an empty code as missing and truncates a safe message", async () => {
+    const message = "permission denied ".repeat(20);
+    const rpc = vi.fn().mockResolvedValue({
+      data: null,
+      error: { code: "", message, details: "hidden", hint: "hidden-hint" },
+      status: 500,
+    });
+    vi.mocked(createClient).mockResolvedValue({
+      rpc,
+    } as unknown as Awaited<ReturnType<typeof createClient>>);
+
+    await expect(claimAiExecutionJobs({ limit: 1, organizationId: ORG_A })).resolves.toEqual(
+      []
     );
-    expect(JSON.stringify(vi.mocked(logger.error).mock.calls[0]?.[1])).not.toContain(
-      "function does not exist"
-    );
+    expect(logger.error).toHaveBeenCalledWith("Failed to claim AI execution jobs", {
+      organizationId: ORG_A,
+      operation: "ai_job_claim",
+      code: null,
+      codeMissing: true,
+      httpStatus: 500,
+      safeMessage: message.trim().slice(0, 180),
+    });
+    const logged = JSON.stringify(vi.mocked(logger.error).mock.calls);
+    expect(logged).not.toContain("hidden-hint");
+    expect(logged).not.toContain("\"details\"");
   });
 });
