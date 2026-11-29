@@ -7,6 +7,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
 import {
   AuthenticationError,
+  ConflictError,
   NotFoundError,
   TenantAccessError,
   ValidationError,
@@ -178,6 +179,48 @@ describe("POST channel-account secret rotation", () => {
     expect(JSON.stringify(body)).not.toContain("leaked-token");
     expect(JSON.stringify(body)).not.toContain(secret);
     expect(JSON.stringify(body)).not.toContain("whsec_");
+  });
+
+  it("returns the public Telegram account without the submitted bot token", async () => {
+    const accessToken = "123456:AA" + "q".repeat(30);
+    vi.mocked(getOrgContext).mockResolvedValue(mockOrgContext);
+    vi.mocked(rotateChannelAccountSecrets).mockResolvedValue({
+      ...publicAccount,
+      channel: "telegram",
+      providerDestinationId: "voxaisalesbot",
+    });
+
+    const res = await POST(
+      makePostRequest(PATH, { access_token: accessToken }),
+      makeContext()
+    );
+    const body = await res.json();
+
+    expect(res.status).toBe(200);
+    expect(body.data).not.toHaveProperty("webhookSecret");
+    expect(body.data.channel).toBe("telegram");
+    expect(body.data.id).toBe(ACCOUNT_ID);
+    expect(JSON.stringify(body)).not.toContain(accessToken);
+    expect(JSON.stringify(body)).not.toContain("webhook_secret");
+  });
+
+  it("returns 409 when Telegram recovery conflicts and does not echo the bot token", async () => {
+    const accessToken = "123456:AA" + "q".repeat(30);
+    vi.mocked(getOrgContext).mockResolvedValue(mockOrgContext);
+    vi.mocked(rotateChannelAccountSecrets).mockRejectedValue(
+      new ConflictError("Channel account credentials already exist")
+    );
+
+    const res = await POST(
+      makePostRequest(PATH, { access_token: accessToken }),
+      makeContext()
+    );
+    const body = await res.json();
+
+    expect(res.status).toBe(409);
+    expect(body.error.code).toBe("CONFLICT");
+    expect(JSON.stringify(body)).not.toContain(accessToken);
+    expect(rotateChannelAccountSecrets).toHaveBeenCalled();
   });
 
   it("returns 422 for an invalid UUID", async () => {

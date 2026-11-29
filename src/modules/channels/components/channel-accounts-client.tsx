@@ -1110,7 +1110,11 @@ export function ChannelAccountsClient({
                   }))
                 }
               />
-              <FieldHint>Telegram Bot Token from BotFather. A new webhook secret is generated and registered.</FieldHint>
+              <FieldHint>
+                Telegram Bot Token from BotFather. A new webhook secret is
+                generated and registered. If this account has no stored
+                credentials, they are created for this same account.
+              </FieldHint>
               <FieldError errors={rotateFieldErrors.access_token} />
             </div>
           )}
