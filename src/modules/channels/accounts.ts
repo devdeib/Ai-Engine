@@ -781,10 +781,12 @@ async function registerTelegramSecret(
 }
 
 /**
- * Telegram rotation updates an existing secret row. A missing row is inserted
- * for this same account. Registration failure rolls back only that write:
- * a new row is deleted, and an updated row is restored when it still holds
- * the secret this attempt wrote. A unique conflict does not overwrite.
+ * Telegram rotation updates an existing secret row only when it still holds
+ * the webhook secret read for this attempt. A missing row is inserted for
+ * this same account. Registration failure rolls back only that write: a new
+ * row is deleted, and an updated row is restored when it still holds the
+ * secret this attempt wrote. A compare-and-swap miss or unique conflict does
+ * not insert or overwrite.
  */
 async function recoverOrRotateTelegramSecrets(
   organizationId: string,
@@ -818,6 +820,7 @@ async function recoverOrRotateTelegramSecrets(
     })
     .eq("channel_account_id", account.id)
     .eq("organization_id", organizationId)
+    .eq("webhook_secret", previous.webhookSecret)
     .select("channel_account_id")
     .maybeSingle();
 
@@ -830,14 +833,11 @@ async function recoverOrRotateTelegramSecrets(
   }
 
   if (!secretUpdate.data) {
-    await insertAndRegisterTelegramSecret(
-      admin,
+    logger.error("Failed to rotate channel account secret", {
       organizationId,
-      account,
-      accessToken,
-      webhookSecret
-    );
-    return toPublicChannelAccount(account);
+      code: "CHANNEL_ACCOUNT_SECRET_CONFLICT",
+    });
+    throw new ConflictError("Channel account credentials already exist");
   }
 
   try {
