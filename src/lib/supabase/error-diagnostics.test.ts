@@ -58,6 +58,42 @@ describe("supabaseErrorDiagnostics", () => {
     }
   });
 
+  it.each([
+    ["an http URL", "request failed for http://example.com/hook"],
+    ["an https URL", "request failed for https://example.com/hook"],
+    ["a www URL", "see www.example.com/status"],
+    ["a bare domain", "host example.com rejected the key"],
+    ["a domain path", "path api.telegram.org/setWebhook failed"],
+    ["localhost", "connection refused by localhost:3000"],
+    ["an email address", "notify owner@example.com"],
+    ["an IPv4 address", "connect 10.0.0.8 refused"],
+    ["a dotted phone number", "call 555-010-1234"],
+    ["an international phone number", "call +966501234567"],
+    ["a long digit sequence", "id 0551234567 was rejected"],
+  ])("rejects %s", (_label, message) => {
+    expect(supabaseErrorDiagnostics({ code: "42501", message }).safeMessage).toBeNull();
+  });
+
+  it("keeps generic PostgREST messages", () => {
+    expect(supabaseErrorDiagnostics({ message: "Invalid API key" }).safeMessage).toBe(
+      "Invalid API key"
+    );
+    expect(supabaseErrorDiagnostics({ message: "permission denied" }).safeMessage).toBe(
+      "permission denied"
+    );
+    expect(
+      supabaseErrorDiagnostics({
+        message: "permission denied for table channel_account_secrets",
+      }).safeMessage
+    ).toBe("permission denied for table channel_account_secrets");
+  });
+
+  it("rejects a URL that begins after the 180 character limit", () => {
+    const message = `${"permission denied ".repeat(12)} https://example.com/hook`;
+    expect(message.length).toBeGreaterThan(180);
+    expect(supabaseErrorDiagnostics({ message }).safeMessage).toBeNull();
+  });
+
   it("truncates a safe message to 180 characters", () => {
     const message = "permission denied ".repeat(20);
     const diagnostics = supabaseErrorDiagnostics({ code: "42501", message });

@@ -5,7 +5,12 @@
 
 const SAFE_MESSAGE_LIMIT = 180;
 
-const CREDENTIAL_PATTERNS: readonly RegExp[] = [
+/**
+ * Any match rejects the whole message. Patterns are conservative:
+ * a schema-qualified name such as public.channel_account_secrets is kept,
+ * while URLs, addresses, and credential shapes are not.
+ */
+const UNSAFE_MESSAGE_PATTERNS: readonly RegExp[] = [
   /eyJ[A-Za-z0-9_-]{8,}/,
   /sb_(?:secret|publishable)_/i,
   /bearer\s+\S+/i,
@@ -14,6 +19,17 @@ const CREDENTIAL_PATTERNS: readonly RegExp[] = [
   /\d{6,}:[A-Za-z0-9_-]{20,}/,
   /\b[0-9a-f]{64}\b/i,
   /\bsk-[A-Za-z0-9]{16,}\b/,
+  /https?:\/\//i,
+  /\bwww\./i,
+  /\blocalhost\b/i,
+  /\b[a-z0-9-]+(?:\.[a-z0-9-]+)+[/?#]/i,
+  /\b(?:[a-z0-9-]+\.)+(?:com|org|net|io|app|dev|co|uk|sa|ae|ai|gov|edu)\b/i,
+  /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i,
+  /\b(?:\d{1,3}\.){3}\d{1,3}\b/,
+  /\+\d{8,}/,
+  /\b\d{3}[-.\s]\d{3}[-.\s]\d{4}\b/,
+  /\(\d{3}\)\s*\d{3}[-.\s]?\d{4}/,
+  /\b\d{10,}\b/,
 ];
 
 export interface SupabaseErrorDiagnostics {
@@ -49,7 +65,7 @@ function redactMessage(message: unknown): string | null {
   if (trimmed.length === 0) {
     return null;
   }
-  if (CREDENTIAL_PATTERNS.some((pattern) => pattern.test(trimmed))) {
+  if (UNSAFE_MESSAGE_PATTERNS.some((pattern) => pattern.test(trimmed))) {
     return null;
   }
   return trimmed.slice(0, SAFE_MESSAGE_LIMIT);
