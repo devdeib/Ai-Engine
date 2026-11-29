@@ -6,6 +6,7 @@
 import "server-only";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { supabaseErrorDiagnostics } from "@/lib/supabase/error-diagnostics";
 import {
   requireOrgMembership,
   requireOrgRole,
@@ -619,7 +620,7 @@ async function readTelegramSecretSnapshot(
   channelAccountId: string
 ): Promise<TelegramSecretSnapshot | null> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const { data, error } = await (admin.from("channel_account_secrets") as any)
+  const { data, error, status } = await (admin.from("channel_account_secrets") as any)
     .select("webhook_secret, provider_access_token")
     .eq("channel_account_id", channelAccountId)
     .eq("organization_id", organizationId)
@@ -628,7 +629,8 @@ async function readTelegramSecretSnapshot(
   if (error) {
     logger.error("Failed to rotate channel account secret", {
       organizationId,
-      code: error.code ?? "INTERNAL_ERROR",
+      operation: "telegram_secret_read",
+      ...supabaseErrorDiagnostics(error, status),
     });
     throw new Error("Failed to rotate channel account secret");
   }
@@ -670,14 +672,16 @@ async function insertTelegramSecret(
   if (isUniqueViolation(inserted.error)) {
     logger.error("Failed to rotate channel account secret", {
       organizationId,
-      code: "CHANNEL_ACCOUNT_SECRET_CONFLICT",
+      operation: "telegram_secret_insert",
+      ...supabaseErrorDiagnostics(inserted.error, inserted.status),
     });
     throw new ConflictError("Channel account credentials already exist");
   }
 
   logger.error("Failed to rotate channel account secret", {
     organizationId,
-    code: inserted.error.code ?? "INTERNAL_ERROR",
+    operation: "telegram_secret_insert",
+    ...supabaseErrorDiagnostics(inserted.error, inserted.status),
   });
   throw new Error("Failed to rotate channel account secret");
 }
@@ -827,7 +831,8 @@ async function recoverOrRotateTelegramSecrets(
   if (secretUpdate.error) {
     logger.error("Failed to rotate channel account secret", {
       organizationId,
-      code: secretUpdate.error.code ?? "INTERNAL_ERROR",
+      operation: "telegram_secret_update",
+      ...supabaseErrorDiagnostics(secretUpdate.error, secretUpdate.status),
     });
     throw new Error("Failed to rotate channel account secret");
   }
@@ -835,6 +840,7 @@ async function recoverOrRotateTelegramSecrets(
   if (!secretUpdate.data) {
     logger.error("Failed to rotate channel account secret", {
       organizationId,
+      operation: "telegram_secret_update",
       code: "CHANNEL_ACCOUNT_SECRET_CONFLICT",
     });
     throw new ConflictError("Channel account credentials already exist");

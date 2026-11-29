@@ -1630,10 +1630,17 @@ describe("rotateChannelAccountSecrets", () => {
     expect(registerTelegramWebhook).not.toHaveBeenCalled();
     expect(errorSpy).toHaveBeenCalledWith("Failed to rotate channel account secret", {
       organizationId: ORG_A,
-      code: "CHANNEL_ACCOUNT_SECRET_CONFLICT",
+      operation: "telegram_secret_insert",
+      code: "23505",
+      codeMissing: false,
+      httpStatus: null,
+      safeMessage: "duplicate key value violates unique constraint",
     });
-    expect(JSON.stringify(errorSpy.mock.calls)).not.toContain(accessToken);
-    expect(JSON.stringify(errorSpy.mock.calls)).not.toContain(generatedSecret);
+    const logged = JSON.stringify(errorSpy.mock.calls);
+    expect(logged).not.toContain(accessToken);
+    expect(logged).not.toContain(generatedSecret);
+    expect(logged).not.toContain("details");
+    expect(logged).not.toContain("hint");
     errorSpy.mockRestore();
   });
 
@@ -1696,12 +1703,127 @@ describe("rotateChannelAccountSecrets", () => {
     expect(registerTelegramWebhook).not.toHaveBeenCalled();
     expect(errorSpy).toHaveBeenCalledWith("Failed to rotate channel account secret", {
       organizationId: ORG_A,
+      operation: "telegram_secret_update",
       code: "CHANNEL_ACCOUNT_SECRET_CONFLICT",
     });
     expect(JSON.stringify(errorSpy.mock.calls)).not.toContain(accessToken);
     expect(JSON.stringify(errorSpy.mock.calls)).not.toContain(previousToken);
     expect(JSON.stringify(errorSpy.mock.calls)).not.toContain(generatedSecret);
     expect(JSON.stringify(errorSpy.mock.calls)).not.toContain(previousSecret);
+    errorSpy.mockRestore();
+  });
+
+  it("logs a telegram secret read failure without calling Telegram", async () => {
+    const accessToken = "123456:AA" + "y".repeat(30);
+    const lookup = mockAccountLookup(
+      publicAccountRow({
+        channel: "telegram",
+        provider_destination_id: "voxaisalesbot",
+      })
+    );
+    const maybeSingle = vi.fn().mockResolvedValue({
+      data: null,
+      error: {
+        message: `rejected ${accessToken}`,
+        details: "secret-detail",
+        hint: "secret-hint",
+      },
+      status: 401,
+    });
+    const eqOrg = vi.fn().mockReturnValue({ maybeSingle });
+    const eqId = vi.fn().mockReturnValue({ eq: eqOrg });
+    const select = vi.fn().mockReturnValue({ eq: eqId });
+    const insert = vi.fn();
+    const errorSpy = vi.spyOn(logger, "error").mockImplementation(() => undefined);
+    vi.mocked(createClient).mockResolvedValue({
+      from: vi.fn().mockImplementation((table: string) => {
+        if (table === "channel_accounts") return { select: lookup.select };
+        return {};
+      }),
+    } as unknown as Awaited<ReturnType<typeof createClient>>);
+    vi.mocked(createAdminClient).mockReturnValue({
+      from: vi.fn().mockImplementation((table: string) => {
+        if (table === "channel_account_secrets") return { select, insert };
+        return {};
+      }),
+    } as unknown as ReturnType<typeof createAdminClient>);
+
+    await expect(
+      rotateChannelAccountSecrets(ORG_A, USER_1, ACCOUNT_ID, {
+        access_token: accessToken,
+      })
+    ).rejects.toThrow("Failed to rotate channel account secret");
+
+    expect(insert).not.toHaveBeenCalled();
+    expect(registerTelegramWebhook).not.toHaveBeenCalled();
+    expect(errorSpy).toHaveBeenCalledWith("Failed to rotate channel account secret", {
+      organizationId: ORG_A,
+      operation: "telegram_secret_read",
+      code: null,
+      codeMissing: true,
+      httpStatus: 401,
+      safeMessage: null,
+    });
+    const logged = JSON.stringify(errorSpy.mock.calls);
+    expect(logged).not.toContain(accessToken);
+    expect(logged).not.toContain("secret-detail");
+    expect(logged).not.toContain("secret-hint");
+    expect(logged).not.toContain("INTERNAL_ERROR");
+    errorSpy.mockRestore();
+  });
+
+  it("logs a telegram secret insert failure and keeps the generic 500 error", async () => {
+    const accessToken = "123456:AA" + "y".repeat(30);
+    const lookup = mockAccountLookup(
+      publicAccountRow({
+        channel: "telegram",
+        provider_destination_id: "voxaisalesbot",
+      })
+    );
+    const secrets = mockTelegramSecretTable({
+      existing: null,
+      insertError: {
+        code: "42501",
+        message: "permission denied for table channel_account_secrets",
+      },
+    });
+    const errorSpy = vi.spyOn(logger, "error").mockImplementation(() => undefined);
+    vi.mocked(createClient).mockResolvedValue({
+      from: vi.fn().mockImplementation((table: string) => {
+        if (table === "channel_accounts") return { select: lookup.select };
+        return {};
+      }),
+    } as unknown as Awaited<ReturnType<typeof createClient>>);
+    vi.mocked(createAdminClient).mockReturnValue({
+      from: vi.fn().mockImplementation((table: string) => {
+        if (table === "channel_account_secrets") {
+          return {
+            select: secrets.read.select,
+            update: secrets.update,
+            insert: secrets.insert,
+          };
+        }
+        return {};
+      }),
+    } as unknown as ReturnType<typeof createAdminClient>);
+
+    await expect(
+      rotateChannelAccountSecrets(ORG_A, USER_1, ACCOUNT_ID, {
+        access_token: accessToken,
+      })
+    ).rejects.toThrow("Failed to rotate channel account secret");
+
+    expect(registerTelegramWebhook).not.toHaveBeenCalled();
+    expect(errorSpy).toHaveBeenCalledWith("Failed to rotate channel account secret", {
+      organizationId: ORG_A,
+      operation: "telegram_secret_insert",
+      code: "42501",
+      codeMissing: false,
+      httpStatus: null,
+      safeMessage: "permission denied for table channel_account_secrets",
+    });
+    expect(JSON.stringify(errorSpy.mock.calls)).not.toContain(accessToken);
+    expect(JSON.stringify(errorSpy.mock.calls)).not.toContain("n".repeat(64));
     errorSpy.mockRestore();
   });
 
