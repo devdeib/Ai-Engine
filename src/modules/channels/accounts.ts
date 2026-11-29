@@ -1,6 +1,7 @@
 /**
  * Channel accounts — tenant-owned provider connections.
- * Webhook secrets are never selected after creation.
+ * Account reads never return webhook secrets. Telegram rotation reads the
+ * stored secret only so a failed webhook registration can restore it.
  */
 import "server-only";
 import { createClient } from "@/lib/supabase/server";
@@ -593,6 +594,273 @@ export async function updateChannelAccountStatus(
   return toPublicChannelAccount(data as ChannelAccount);
 }
 
+type SecretWriter = ReturnType<typeof createAdminClient>;
+
+type TelegramSecretSnapshot = {
+  webhookSecret: string;
+  providerAccessToken: string | null;
+};
+
+function telegramRegistrationFailure(errorCode: string): Error {
+  if (
+    errorCode === "TELEGRAM_HTTP_401" ||
+    errorCode === "INVALID_ACCESS_TOKEN"
+  ) {
+    return new ValidationError("Invalid channel account data", {
+      access_token: ["Access token is invalid"],
+    });
+  }
+  return new Error("Failed to register Telegram webhook");
+}
+
+async function readTelegramSecretSnapshot(
+  admin: SecretWriter,
+  organizationId: string,
+  channelAccountId: string
+): Promise<TelegramSecretSnapshot | null> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const { data, error } = await (admin.from("channel_account_secrets") as any)
+    .select("webhook_secret, provider_access_token")
+    .eq("channel_account_id", channelAccountId)
+    .eq("organization_id", organizationId)
+    .maybeSingle();
+
+  if (error) {
+    logger.error("Failed to rotate channel account secret", {
+      organizationId,
+      code: error.code ?? "INTERNAL_ERROR",
+    });
+    throw new Error("Failed to rotate channel account secret");
+  }
+
+  const webhookSecret =
+    typeof data?.webhook_secret === "string" ? data.webhook_secret : "";
+  if (!webhookSecret) {
+    return null;
+  }
+
+  return {
+    webhookSecret,
+    providerAccessToken:
+      typeof data?.provider_access_token === "string"
+        ? data.provider_access_token
+        : null,
+  };
+}
+
+async function insertTelegramSecret(
+  admin: SecretWriter,
+  organizationId: string,
+  channelAccountId: string,
+  webhookSecret: string,
+  accessToken: string
+): Promise<void> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const inserted = await (admin.from("channel_account_secrets") as any).insert({
+    channel_account_id: channelAccountId,
+    organization_id: organizationId,
+    webhook_secret: webhookSecret,
+    provider_access_token: accessToken,
+  });
+
+  if (!inserted.error) {
+    return;
+  }
+
+  if (isUniqueViolation(inserted.error)) {
+    logger.error("Failed to rotate channel account secret", {
+      organizationId,
+      code: "CHANNEL_ACCOUNT_SECRET_CONFLICT",
+    });
+    throw new ConflictError("Channel account credentials already exist");
+  }
+
+  logger.error("Failed to rotate channel account secret", {
+    organizationId,
+    code: inserted.error.code ?? "INTERNAL_ERROR",
+  });
+  throw new Error("Failed to rotate channel account secret");
+}
+
+async function deleteInsertedTelegramSecret(
+  admin: SecretWriter,
+  organizationId: string,
+  channelAccountId: string,
+  webhookSecret: string
+): Promise<void> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const removed = await (admin.from("channel_account_secrets") as any)
+    .delete()
+    .eq("channel_account_id", channelAccountId)
+    .eq("organization_id", organizationId)
+    .eq("webhook_secret", webhookSecret);
+
+  if (removed.error) {
+    logger.error("Failed to roll back channel account secret", {
+      organizationId,
+      code: removed.error.code ?? "INTERNAL_ERROR",
+    });
+  }
+}
+
+async function restoreTelegramSecret(
+  admin: SecretWriter,
+  organizationId: string,
+  channelAccountId: string,
+  writtenWebhookSecret: string,
+  previous: TelegramSecretSnapshot
+): Promise<void> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const restored = await (admin.from("channel_account_secrets") as any)
+    .update({
+      webhook_secret: previous.webhookSecret,
+      provider_access_token: previous.providerAccessToken,
+    })
+    .eq("channel_account_id", channelAccountId)
+    .eq("organization_id", organizationId)
+    .eq("webhook_secret", writtenWebhookSecret);
+
+  if (restored.error) {
+    logger.error("Failed to restore channel account secret", {
+      organizationId,
+      code: restored.error.code ?? "INTERNAL_ERROR",
+    });
+  }
+}
+
+async function insertAndRegisterTelegramSecret(
+  admin: SecretWriter,
+  organizationId: string,
+  account: ChannelAccount,
+  accessToken: string,
+  webhookSecret: string
+): Promise<void> {
+  await insertTelegramSecret(
+    admin,
+    organizationId,
+    account.id,
+    webhookSecret,
+    accessToken
+  );
+  try {
+    await registerTelegramSecret(
+      organizationId,
+      account,
+      accessToken,
+      webhookSecret
+    );
+  } catch (error) {
+    await deleteInsertedTelegramSecret(
+      admin,
+      organizationId,
+      account.id,
+      webhookSecret
+    );
+    throw error;
+  }
+}
+
+async function registerTelegramSecret(
+  organizationId: string,
+  account: ChannelAccount,
+  accessToken: string,
+  webhookSecret: string
+): Promise<void> {
+  const registered = await registerTelegramWebhook({
+    accessToken,
+    secretToken: webhookSecret,
+    webhookUrl: buildChannelWebhookUrl(env.NEXT_PUBLIC_APP_URL, account.id),
+  });
+  if (!registered.ok) {
+    logger.error("Failed to register Telegram webhook", {
+      organizationId,
+      code: registered.errorCode,
+    });
+    throw telegramRegistrationFailure(registered.errorCode);
+  }
+}
+
+/**
+ * Telegram rotation updates an existing secret row only when it still holds
+ * the webhook secret read for this attempt. A missing row is inserted for
+ * this same account. Registration failure rolls back only that write: a new
+ * row is deleted, and an updated row is restored when it still holds the
+ * secret this attempt wrote. A compare-and-swap miss or unique conflict does
+ * not insert or overwrite.
+ */
+async function recoverOrRotateTelegramSecrets(
+  organizationId: string,
+  account: ChannelAccount,
+  accessToken: string,
+  webhookSecret: string
+): Promise<ChannelAccountPublic> {
+  const admin = createAdminClient();
+  const previous = await readTelegramSecretSnapshot(
+    admin,
+    organizationId,
+    account.id
+  );
+
+  if (!previous) {
+    await insertAndRegisterTelegramSecret(
+      admin,
+      organizationId,
+      account,
+      accessToken,
+      webhookSecret
+    );
+    return toPublicChannelAccount(account);
+  }
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const secretUpdate = await (admin.from("channel_account_secrets") as any)
+    .update({
+      webhook_secret: webhookSecret,
+      provider_access_token: accessToken,
+    })
+    .eq("channel_account_id", account.id)
+    .eq("organization_id", organizationId)
+    .eq("webhook_secret", previous.webhookSecret)
+    .select("channel_account_id")
+    .maybeSingle();
+
+  if (secretUpdate.error) {
+    logger.error("Failed to rotate channel account secret", {
+      organizationId,
+      code: secretUpdate.error.code ?? "INTERNAL_ERROR",
+    });
+    throw new Error("Failed to rotate channel account secret");
+  }
+
+  if (!secretUpdate.data) {
+    logger.error("Failed to rotate channel account secret", {
+      organizationId,
+      code: "CHANNEL_ACCOUNT_SECRET_CONFLICT",
+    });
+    throw new ConflictError("Channel account credentials already exist");
+  }
+
+  try {
+    await registerTelegramSecret(
+      organizationId,
+      account,
+      accessToken,
+      webhookSecret
+    );
+  } catch (error) {
+    await restoreTelegramSecret(
+      admin,
+      organizationId,
+      account.id,
+      webhookSecret,
+      previous
+    );
+    throw error;
+  }
+
+  return toPublicChannelAccount(account);
+}
+
 export async function rotateChannelAccountSecrets(
   organizationId: string,
   userId: string,
@@ -623,6 +891,18 @@ export async function rotateChannelAccountSecrets(
     generatedWebhookSecret
   );
 
+  if (account.channel === "telegram") {
+    if (!generatedWebhookSecret) {
+      throw new Error("Failed to rotate channel account secret");
+    }
+    return recoverOrRotateTelegramSecrets(
+      organizationId,
+      account,
+      parsed.data.access_token?.trim() ?? "",
+      generatedWebhookSecret
+    );
+  }
+
   const admin = createAdminClient();
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const secretUpdate = await (admin.from("channel_account_secrets") as any)
@@ -646,29 +926,6 @@ export async function rotateChannelAccountSecrets(
       code: "CHANNEL_ACCOUNT_SECRET_MISSING",
     });
     throw new Error("Failed to rotate channel account secret");
-  }
-
-  if (account.channel === "telegram" && generatedWebhookSecret) {
-    const registered = await registerTelegramWebhook({
-      accessToken: parsed.data.access_token?.trim() ?? "",
-      secretToken: generatedWebhookSecret,
-      webhookUrl: buildChannelWebhookUrl(env.NEXT_PUBLIC_APP_URL, account.id),
-    });
-    if (!registered.ok) {
-      logger.error("Failed to register Telegram webhook", {
-        organizationId,
-        code: registered.errorCode,
-      });
-      if (
-        registered.errorCode === "TELEGRAM_HTTP_401" ||
-        registered.errorCode === "INVALID_ACCESS_TOKEN"
-      ) {
-        throw new ValidationError("Invalid channel account data", {
-          access_token: ["Access token is invalid"],
-        });
-      }
-      throw new Error("Failed to register Telegram webhook");
-    }
   }
 
   if (account.channel === "test" && generatedWebhookSecret) {

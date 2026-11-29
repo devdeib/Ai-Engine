@@ -1,5 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { NotFoundError, TenantAccessError, ValidationError } from "@/lib/errors";
+import {
+  ConflictError,
+  NotFoundError,
+  TenantAccessError,
+  ValidationError,
+} from "@/lib/errors";
 
 vi.mock("@/lib/supabase/server", () => ({
   createClient: vi.fn(),
@@ -741,6 +746,59 @@ function mockAccountLookup(row: Record<string, unknown> | null) {
   return { select, eqId, eqOrg, maybeSingle };
 }
 
+function mockSecretRead(
+  row: { webhook_secret: string; provider_access_token: string | null } | null
+) {
+  const maybeSingle = vi.fn().mockResolvedValue({ data: row, error: null });
+  const eqOrg = vi.fn().mockReturnValue({ maybeSingle });
+  const eqId = vi.fn().mockReturnValue({ eq: eqOrg });
+  const select = vi.fn().mockReturnValue({ eq: eqId });
+  return { select, eqId, eqOrg, maybeSingle };
+}
+
+function mockTelegramSecretTable(input: {
+  existing: { webhook_secret: string; provider_access_token: string | null } | null;
+  insertError?: { code?: string; message?: string } | null;
+  updateMatches?: boolean;
+}) {
+  const read = mockSecretRead(input.existing);
+  const updateMaybe = vi.fn().mockResolvedValue({
+    data:
+      input.updateMatches === false ? null : { channel_account_id: ACCOUNT_ID },
+    error: null,
+  });
+  const updateSelect = vi.fn().mockReturnValue({ maybeSingle: updateMaybe });
+  const compareEqSecret = vi.fn().mockReturnValue({
+    select: updateSelect,
+    error: null,
+  });
+  const updateEqOrg = vi.fn().mockReturnValue({
+    eq: compareEqSecret,
+  });
+  const updateEqId = vi.fn().mockReturnValue({ eq: updateEqOrg });
+  const update = vi.fn().mockReturnValue({ eq: updateEqId });
+  const insert = vi.fn().mockResolvedValue({
+    error: input.insertError === undefined ? null : input.insertError,
+  });
+  const deleteEqSecret = vi.fn().mockResolvedValue({ error: null });
+  const deleteEqOrg = vi.fn().mockReturnValue({ eq: deleteEqSecret });
+  const deleteEqId = vi.fn().mockReturnValue({ eq: deleteEqOrg });
+  const deleteSecret = vi.fn().mockReturnValue({ eq: deleteEqId });
+  return {
+    read,
+    update,
+    updateEqId,
+    updateEqOrg,
+    compareEqSecret,
+    restoreEqSecret: compareEqSecret,
+    insert,
+    deleteSecret,
+    deleteEqId,
+    deleteEqOrg,
+    deleteEqSecret,
+  };
+}
+
 function mockScopedUpdate(result: { data: unknown; error: unknown }) {
   const maybeSingle = vi.fn().mockResolvedValue(result);
   const select = vi.fn().mockReturnValue({ maybeSingle });
@@ -1053,15 +1111,19 @@ describe("rotateChannelAccountSecrets", () => {
 
   it("replaces Telegram credentials, regenerates the webhook secret, and never returns them", async () => {
     const accessToken = "123456:AA" + "y".repeat(30);
+    const previousSecret = "p".repeat(64);
+    const previousToken = "111111:BB" + "q".repeat(30);
     const lookup = mockAccountLookup(
       publicAccountRow({
         channel: "telegram",
         provider_destination_id: "vg_sales_bot",
       })
     );
-    const secretUpdate = mockScopedUpdate({
-      data: { channel_account_id: ACCOUNT_ID },
-      error: null,
+    const secrets = mockTelegramSecretTable({
+      existing: {
+        webhook_secret: previousSecret,
+        provider_access_token: previousToken,
+      },
     });
     vi.mocked(createClient).mockResolvedValue({
       from: vi.fn().mockImplementation((table: string) => {
@@ -1072,7 +1134,11 @@ describe("rotateChannelAccountSecrets", () => {
     vi.mocked(createAdminClient).mockReturnValue({
       from: vi.fn().mockImplementation((table: string) => {
         if (table === "channel_account_secrets") {
-          return { update: secretUpdate.update, insert: vi.fn() };
+          return {
+            select: secrets.read.select,
+            update: secrets.update,
+            insert: secrets.insert,
+          };
         }
         return {};
       }),
@@ -1082,13 +1148,31 @@ describe("rotateChannelAccountSecrets", () => {
       access_token: accessToken,
     });
 
+    expect(rotated).toMatchObject({
+      id: ACCOUNT_ID,
+      organizationId: ORG_A,
+      channel: "telegram",
+      providerDestinationId: "vg_sales_bot",
+    });
     expect(rotated).not.toHaveProperty("webhookSecret");
     expect(JSON.stringify(rotated)).not.toContain(accessToken);
+    expect(JSON.stringify(rotated)).not.toContain(previousToken);
     expect(JSON.stringify(rotated)).not.toContain("n".repeat(64));
-    expect(secretUpdate.update).toHaveBeenCalledWith({
+    expect(JSON.stringify(rotated)).not.toContain(previousSecret);
+    expect(secrets.read.select).toHaveBeenCalledWith(
+      "webhook_secret, provider_access_token"
+    );
+    expect(secrets.update).toHaveBeenCalledWith({
       webhook_secret: "n".repeat(64),
       provider_access_token: accessToken,
     });
+    expect(secrets.updateEqId).toHaveBeenCalledWith("channel_account_id", ACCOUNT_ID);
+    expect(secrets.updateEqOrg).toHaveBeenCalledWith("organization_id", ORG_A);
+    expect(secrets.compareEqSecret).toHaveBeenCalledWith(
+      "webhook_secret",
+      previousSecret
+    );
+    expect(secrets.insert).not.toHaveBeenCalled();
     expect(registerTelegramWebhook).toHaveBeenCalledWith(
       expect.objectContaining({
         accessToken,
@@ -1300,6 +1384,402 @@ describe("rotateChannelAccountSecrets", () => {
     ).rejects.toBeInstanceOf(TenantAccessError);
     expect(createClient).not.toHaveBeenCalled();
     expect(createAdminClient).not.toHaveBeenCalled();
+  });
+
+  it("inserts a missing Telegram secret, registers the webhook, and returns no secrets", async () => {
+    const accessToken = "123456:AA" + "y".repeat(30);
+    const generatedSecret = "n".repeat(64);
+    const lookup = mockAccountLookup(
+      publicAccountRow({
+        channel: "telegram",
+        provider_destination_id: "voxaisalesbot",
+      })
+    );
+    const secrets = mockTelegramSecretTable({ existing: null });
+    const errorSpy = vi.spyOn(logger, "error").mockImplementation(() => undefined);
+    vi.mocked(createClient).mockResolvedValue({
+      from: vi.fn().mockImplementation((table: string) => {
+        if (table === "channel_accounts") return { select: lookup.select };
+        return {};
+      }),
+    } as unknown as Awaited<ReturnType<typeof createClient>>);
+    vi.mocked(createAdminClient).mockReturnValue({
+      from: vi.fn().mockImplementation((table: string) => {
+        if (table === "channel_account_secrets") {
+          return {
+            select: secrets.read.select,
+            update: secrets.update,
+            insert: secrets.insert,
+            delete: secrets.deleteSecret,
+          };
+        }
+        return {};
+      }),
+    } as unknown as ReturnType<typeof createAdminClient>);
+
+    const rotated = await rotateChannelAccountSecrets(ORG_A, USER_1, ACCOUNT_ID, {
+      access_token: accessToken,
+    });
+
+    expect(rotated).toEqual({
+      id: ACCOUNT_ID,
+      organizationId: ORG_A,
+      channel: "telegram",
+      status: "active",
+      providerDestinationId: "voxaisalesbot",
+      createdAt: "2026-08-27T00:00:00Z",
+    });
+    expect(rotated).not.toHaveProperty("webhookSecret");
+    expect(lookup.eqId).toHaveBeenCalledWith("id", ACCOUNT_ID);
+    expect(lookup.eqOrg).toHaveBeenCalledWith("organization_id", ORG_A);
+    expect(secrets.update).not.toHaveBeenCalled();
+    expect(secrets.insert).toHaveBeenCalledWith({
+      channel_account_id: ACCOUNT_ID,
+      organization_id: ORG_A,
+      webhook_secret: generatedSecret,
+      provider_access_token: accessToken,
+    });
+    expect(secrets.deleteSecret).not.toHaveBeenCalled();
+    expect(registerTelegramWebhook).toHaveBeenCalledWith({
+      accessToken,
+      secretToken: generatedSecret,
+      webhookUrl: expect.stringContaining(
+        `/api/v1/channels/accounts/${ACCOUNT_ID}/webhook`
+      ),
+    });
+    expect(JSON.stringify(rotated)).not.toContain(accessToken);
+    expect(JSON.stringify(rotated)).not.toContain(generatedSecret);
+    expect(JSON.stringify(errorSpy.mock.calls)).not.toContain(accessToken);
+    expect(JSON.stringify(errorSpy.mock.calls)).not.toContain(generatedSecret);
+    errorSpy.mockRestore();
+  });
+
+  it("rejects a Telegram account that is not in the organization", async () => {
+    const accessToken = "123456:AA" + "y".repeat(30);
+    const lookup = mockAccountLookup(null);
+    const admin = vi.fn();
+    vi.mocked(createClient).mockResolvedValue({
+      from: vi.fn().mockImplementation((table: string) => {
+        if (table === "channel_accounts") return { select: lookup.select };
+        return {};
+      }),
+    } as unknown as Awaited<ReturnType<typeof createClient>>);
+    vi.mocked(createAdminClient).mockImplementation(admin);
+
+    await expect(
+      rotateChannelAccountSecrets(ORG_A, USER_1, ACCOUNT_ID, {
+        access_token: accessToken,
+      })
+    ).rejects.toBeInstanceOf(NotFoundError);
+
+    expect(lookup.eqId).toHaveBeenCalledWith("id", ACCOUNT_ID);
+    expect(lookup.eqOrg).toHaveBeenCalledWith("organization_id", ORG_A);
+    expect(admin).not.toHaveBeenCalled();
+    expect(registerTelegramWebhook).not.toHaveBeenCalled();
+  });
+
+  it("rejects non-owner and non-admin callers before Telegram recovery", async () => {
+    const accessToken = "123456:AA" + "y".repeat(30);
+    vi.mocked(requireOrgRole).mockRejectedValue(new TenantAccessError());
+
+    await expect(
+      rotateChannelAccountSecrets(ORG_A, USER_1, ACCOUNT_ID, {
+        access_token: accessToken,
+      })
+    ).rejects.toBeInstanceOf(TenantAccessError);
+
+    expect(requireOrgRole).toHaveBeenCalledWith(ORG_A, USER_1, ["owner", "admin"]);
+    expect(createClient).not.toHaveBeenCalled();
+    expect(createAdminClient).not.toHaveBeenCalled();
+    expect(registerTelegramWebhook).not.toHaveBeenCalled();
+  });
+
+  it("rejects a missing Telegram bot token before writing", async () => {
+    const lookup = mockAccountLookup(
+      publicAccountRow({
+        channel: "telegram",
+        provider_destination_id: "voxaisalesbot",
+      })
+    );
+    const admin = vi.fn();
+    vi.mocked(createClient).mockResolvedValue({
+      from: vi.fn().mockImplementation((table: string) => {
+        if (table === "channel_accounts") return { select: lookup.select };
+        return {};
+      }),
+    } as unknown as Awaited<ReturnType<typeof createClient>>);
+    vi.mocked(createAdminClient).mockImplementation(admin);
+
+    await expect(
+      rotateChannelAccountSecrets(ORG_A, USER_1, ACCOUNT_ID, {})
+    ).rejects.toBeInstanceOf(ValidationError);
+    await expect(
+      rotateChannelAccountSecrets(ORG_A, USER_1, ACCOUNT_ID, {
+        access_token: "   ",
+      })
+    ).rejects.toBeInstanceOf(ValidationError);
+
+    expect(admin).not.toHaveBeenCalled();
+    expect(registerTelegramWebhook).not.toHaveBeenCalled();
+  });
+
+  it("deletes the inserted Telegram secret when webhook registration fails", async () => {
+    const accessToken = "123456:AA" + "y".repeat(30);
+    const generatedSecret = "n".repeat(64);
+    const lookup = mockAccountLookup(
+      publicAccountRow({
+        channel: "telegram",
+        provider_destination_id: "voxaisalesbot",
+      })
+    );
+    const secrets = mockTelegramSecretTable({ existing: null });
+    const errorSpy = vi.spyOn(logger, "error").mockImplementation(() => undefined);
+    vi.mocked(registerTelegramWebhook).mockResolvedValue({
+      ok: false,
+      errorCode: "INVALID_ACCESS_TOKEN",
+    });
+    vi.mocked(createClient).mockResolvedValue({
+      from: vi.fn().mockImplementation((table: string) => {
+        if (table === "channel_accounts") return { select: lookup.select };
+        return {};
+      }),
+    } as unknown as Awaited<ReturnType<typeof createClient>>);
+    vi.mocked(createAdminClient).mockReturnValue({
+      from: vi.fn().mockImplementation((table: string) => {
+        if (table === "channel_account_secrets") {
+          return {
+            select: secrets.read.select,
+            update: secrets.update,
+            insert: secrets.insert,
+            delete: secrets.deleteSecret,
+          };
+        }
+        return {};
+      }),
+    } as unknown as ReturnType<typeof createAdminClient>);
+
+    await expect(
+      rotateChannelAccountSecrets(ORG_A, USER_1, ACCOUNT_ID, {
+        access_token: accessToken,
+      })
+    ).rejects.toBeInstanceOf(ValidationError);
+
+    expect(secrets.insert).toHaveBeenCalledTimes(1);
+    expect(secrets.update).not.toHaveBeenCalled();
+    expect(secrets.deleteEqId).toHaveBeenCalledWith("channel_account_id", ACCOUNT_ID);
+    expect(secrets.deleteEqOrg).toHaveBeenCalledWith("organization_id", ORG_A);
+    expect(secrets.deleteEqSecret).toHaveBeenCalledWith(
+      "webhook_secret",
+      generatedSecret
+    );
+    expect(JSON.stringify(errorSpy.mock.calls)).not.toContain(accessToken);
+    expect(JSON.stringify(errorSpy.mock.calls)).not.toContain(generatedSecret);
+    expect(errorSpy).toHaveBeenCalledWith("Failed to register Telegram webhook", {
+      organizationId: ORG_A,
+      code: "INVALID_ACCESS_TOKEN",
+    });
+    errorSpy.mockRestore();
+  });
+
+  it("does not overwrite credentials when a concurrent recovery inserts first", async () => {
+    const accessToken = "123456:AA" + "y".repeat(30);
+    const generatedSecret = "n".repeat(64);
+    const lookup = mockAccountLookup(
+      publicAccountRow({
+        channel: "telegram",
+        provider_destination_id: "voxaisalesbot",
+      })
+    );
+    const secrets = mockTelegramSecretTable({
+      existing: null,
+      insertError: {
+        code: "23505",
+        message: "duplicate key value violates unique constraint",
+      },
+    });
+    const errorSpy = vi.spyOn(logger, "error").mockImplementation(() => undefined);
+    vi.mocked(createClient).mockResolvedValue({
+      from: vi.fn().mockImplementation((table: string) => {
+        if (table === "channel_accounts") return { select: lookup.select };
+        return {};
+      }),
+    } as unknown as Awaited<ReturnType<typeof createClient>>);
+    vi.mocked(createAdminClient).mockReturnValue({
+      from: vi.fn().mockImplementation((table: string) => {
+        if (table === "channel_account_secrets") {
+          return {
+            select: secrets.read.select,
+            update: secrets.update,
+            insert: secrets.insert,
+            delete: secrets.deleteSecret,
+          };
+        }
+        return {};
+      }),
+    } as unknown as ReturnType<typeof createAdminClient>);
+
+    await expect(
+      rotateChannelAccountSecrets(ORG_A, USER_1, ACCOUNT_ID, {
+        access_token: accessToken,
+      })
+    ).rejects.toBeInstanceOf(ConflictError);
+
+    expect(secrets.insert).toHaveBeenCalledTimes(1);
+    expect(secrets.update).not.toHaveBeenCalled();
+    expect(secrets.deleteSecret).not.toHaveBeenCalled();
+    expect(registerTelegramWebhook).not.toHaveBeenCalled();
+    expect(errorSpy).toHaveBeenCalledWith("Failed to rotate channel account secret", {
+      organizationId: ORG_A,
+      code: "CHANNEL_ACCOUNT_SECRET_CONFLICT",
+    });
+    expect(JSON.stringify(errorSpy.mock.calls)).not.toContain(accessToken);
+    expect(JSON.stringify(errorSpy.mock.calls)).not.toContain(generatedSecret);
+    errorSpy.mockRestore();
+  });
+
+  it("conflicts when a concurrent rotation changes the secret before this update", async () => {
+    const accessToken = "123456:AA" + "y".repeat(30);
+    const previousSecret = "p".repeat(64);
+    const previousToken = "111111:BB" + "q".repeat(30);
+    const generatedSecret = "n".repeat(64);
+    const lookup = mockAccountLookup(
+      publicAccountRow({
+        channel: "telegram",
+        provider_destination_id: "voxaisalesbot",
+      })
+    );
+    const secrets = mockTelegramSecretTable({
+      existing: {
+        webhook_secret: previousSecret,
+        provider_access_token: previousToken,
+      },
+      updateMatches: false,
+    });
+    const errorSpy = vi.spyOn(logger, "error").mockImplementation(() => undefined);
+    vi.mocked(createClient).mockResolvedValue({
+      from: vi.fn().mockImplementation((table: string) => {
+        if (table === "channel_accounts") return { select: lookup.select };
+        return {};
+      }),
+    } as unknown as Awaited<ReturnType<typeof createClient>>);
+    vi.mocked(createAdminClient).mockReturnValue({
+      from: vi.fn().mockImplementation((table: string) => {
+        if (table === "channel_account_secrets") {
+          return {
+            select: secrets.read.select,
+            update: secrets.update,
+            insert: secrets.insert,
+            delete: secrets.deleteSecret,
+          };
+        }
+        return {};
+      }),
+    } as unknown as ReturnType<typeof createAdminClient>);
+
+    await expect(
+      rotateChannelAccountSecrets(ORG_A, USER_1, ACCOUNT_ID, {
+        access_token: accessToken,
+      })
+    ).rejects.toBeInstanceOf(ConflictError);
+
+    expect(secrets.update).toHaveBeenCalledTimes(1);
+    expect(secrets.update).toHaveBeenCalledWith({
+      webhook_secret: generatedSecret,
+      provider_access_token: accessToken,
+    });
+    expect(secrets.compareEqSecret).toHaveBeenCalledWith(
+      "webhook_secret",
+      previousSecret
+    );
+    expect(secrets.insert).not.toHaveBeenCalled();
+    expect(secrets.deleteSecret).not.toHaveBeenCalled();
+    expect(registerTelegramWebhook).not.toHaveBeenCalled();
+    expect(errorSpy).toHaveBeenCalledWith("Failed to rotate channel account secret", {
+      organizationId: ORG_A,
+      code: "CHANNEL_ACCOUNT_SECRET_CONFLICT",
+    });
+    expect(JSON.stringify(errorSpy.mock.calls)).not.toContain(accessToken);
+    expect(JSON.stringify(errorSpy.mock.calls)).not.toContain(previousToken);
+    expect(JSON.stringify(errorSpy.mock.calls)).not.toContain(generatedSecret);
+    expect(JSON.stringify(errorSpy.mock.calls)).not.toContain(previousSecret);
+    errorSpy.mockRestore();
+  });
+
+  it("restores the previous Telegram secret when webhook registration fails", async () => {
+    const accessToken = "123456:AA" + "y".repeat(30);
+    const previousSecret = "p".repeat(64);
+    const previousToken = "111111:BB" + "q".repeat(30);
+    const generatedSecret = "n".repeat(64);
+    const lookup = mockAccountLookup(
+      publicAccountRow({
+        channel: "telegram",
+        provider_destination_id: "voxaisalesbot",
+      })
+    );
+    const secrets = mockTelegramSecretTable({
+      existing: {
+        webhook_secret: previousSecret,
+        provider_access_token: previousToken,
+      },
+    });
+    const errorSpy = vi.spyOn(logger, "error").mockImplementation(() => undefined);
+    vi.mocked(registerTelegramWebhook).mockResolvedValue({
+      ok: false,
+      errorCode: "TELEGRAM_HTTP_500",
+    });
+    vi.mocked(createClient).mockResolvedValue({
+      from: vi.fn().mockImplementation((table: string) => {
+        if (table === "channel_accounts") return { select: lookup.select };
+        return {};
+      }),
+    } as unknown as Awaited<ReturnType<typeof createClient>>);
+    vi.mocked(createAdminClient).mockReturnValue({
+      from: vi.fn().mockImplementation((table: string) => {
+        if (table === "channel_account_secrets") {
+          return {
+            select: secrets.read.select,
+            update: secrets.update,
+            insert: secrets.insert,
+            delete: secrets.deleteSecret,
+          };
+        }
+        return {};
+      }),
+    } as unknown as ReturnType<typeof createAdminClient>);
+
+    await expect(
+      rotateChannelAccountSecrets(ORG_A, USER_1, ACCOUNT_ID, {
+        access_token: accessToken,
+      })
+    ).rejects.toThrow("Failed to register Telegram webhook");
+
+    expect(secrets.insert).not.toHaveBeenCalled();
+    expect(secrets.deleteSecret).not.toHaveBeenCalled();
+    expect(secrets.update).toHaveBeenNthCalledWith(1, {
+      webhook_secret: generatedSecret,
+      provider_access_token: accessToken,
+    });
+    expect(secrets.update).toHaveBeenNthCalledWith(2, {
+      webhook_secret: previousSecret,
+      provider_access_token: previousToken,
+    });
+    expect(secrets.compareEqSecret).toHaveBeenNthCalledWith(
+      1,
+      "webhook_secret",
+      previousSecret
+    );
+    expect(secrets.restoreEqSecret).toHaveBeenNthCalledWith(
+      2,
+      "webhook_secret",
+      generatedSecret
+    );
+    expect(secrets.updateEqId).toHaveBeenCalledWith("channel_account_id", ACCOUNT_ID);
+    expect(secrets.updateEqOrg).toHaveBeenCalledWith("organization_id", ORG_A);
+    expect(JSON.stringify(errorSpy.mock.calls)).not.toContain(accessToken);
+    expect(JSON.stringify(errorSpy.mock.calls)).not.toContain(previousToken);
+    expect(JSON.stringify(errorSpy.mock.calls)).not.toContain(generatedSecret);
+    expect(JSON.stringify(errorSpy.mock.calls)).not.toContain(previousSecret);
+    errorSpy.mockRestore();
   });
 });
 
