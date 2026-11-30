@@ -105,6 +105,23 @@ function mockEmailScope(
                     organization_id: ORG_A,
                     direction: "outbound",
                     body: BODY,
+                    in_reply_to_message_id: null,
+                    channel_message_refs: existingRef
+                      ? [
+                          {
+                            channel_identity_id: IDENTITY_ID,
+                            delivery_status: existingRef.delivery_status,
+                            provider_message_id: existingRef.provider_message_id,
+                            direction: "outbound",
+                            organization_id: ORG_A,
+                            channel_identities: {
+                              id: IDENTITY_ID,
+                              external_address: DEST,
+                              organization_id: ORG_A,
+                            },
+                          },
+                        ]
+                      : [],
                   },
                   error: null,
                 }),

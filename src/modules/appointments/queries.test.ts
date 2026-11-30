@@ -166,6 +166,38 @@ describe("listLeadAppointments — membership and lead isolation", () => {
       NotFoundError
     );
   });
+
+  it("skips the lead lookup when the caller already verified the lead and still scopes appointments", async () => {
+    vi.mocked(requireOrgMembership).mockResolvedValue({} as never);
+    const range = vi.fn().mockResolvedValue({ data: [], error: null });
+    const orderId = vi.fn().mockReturnValue({ range });
+    const orderStarts = vi.fn().mockReturnValue({ order: orderId });
+    const eqLead = vi.fn().mockReturnValue({ order: orderStarts });
+    const eqOrg = vi.fn().mockReturnValue({ eq: eqLead });
+    const from = vi.fn().mockImplementation((table: string) => {
+      if (table === "leads") {
+        throw new Error("lead lookup should be skipped");
+      }
+      if (table === "appointments") {
+        return { select: vi.fn().mockReturnValue({ eq: eqOrg }) };
+      }
+      return {};
+    });
+    vi.mocked(createClient).mockResolvedValue({ from } as never);
+
+    await expect(
+      listLeadAppointments(
+        ORG_A,
+        USER_1,
+        LEAD_1,
+        { page: 1, limit: 5 },
+        { skipLeadExistenceCheck: true }
+      )
+    ).resolves.toEqual([]);
+    expect(from).not.toHaveBeenCalledWith("leads");
+    expect(eqOrg).toHaveBeenCalledWith("organization_id", ORG_A);
+    expect(eqLead).toHaveBeenCalledWith("lead_id", LEAD_1);
+  });
 });
 
 describe("listLeadAppointments — retrieval", () => {

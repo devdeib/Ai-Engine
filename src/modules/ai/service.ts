@@ -17,7 +17,6 @@ import { createClient } from "@/lib/supabase/server";
 import { requireOrgMembership } from "@/modules/organizations/queries";
 import { ConflictError, ValidationError } from "@/lib/errors";
 import {
-  CONVERSATION_WITH_LEAD_SELECT,
   getConversation,
   listRecentConversationMessages,
 } from "@/modules/conversations/queries";
@@ -230,6 +229,9 @@ export async function processConversationMessage(
       decision: domainGate.decision,
       durationMs: domainGate.durationMs,
       contextLoadMs,
+      overlappedWithContextLoad: true,
+      recentMessageCount: Math.min(6, messages.length),
+      latestBodyChars: (latestInbound?.body ?? "").length,
     });
   }
   const prompt = getSalesAgentPrompt();
@@ -318,7 +320,7 @@ export async function processConversationMessage(
       body,
       in_reply_to_message_id: decision.inboundMessageId,
     })
-    .select()
+    .select("id")
     .single();
 
   if (isUniqueViolation(error)) {
@@ -353,7 +355,7 @@ export async function processConversationMessage(
         .update({ updated_at: new Date().toISOString() })
         .eq("id", conversationId)
         .eq("organization_id", organizationId)
-        .select(CONVERSATION_WITH_LEAD_SELECT)
+        .select("id")
         .single();
       bumpDuration = Date.now() - start;
       return result;
@@ -378,7 +380,7 @@ export async function processConversationMessage(
       parallel: true,
     });
   }
-  const message = data as Message;
+  const message = data as Pick<Message, "id">;
   await enqueueOutboundDeliveryIfExternal({
     organizationId,
     conversation,
@@ -415,6 +417,9 @@ export async function processConversationMessage(
     salesLoopMs,
     deliveryDrainMs,
     domainDecision: domainGate.decision,
+    domainGateOverlappedWithContext: true,
+    deliveryDrainIncludesClaim: true,
+    deliveryDrainMayIncludeOtherDueJobs: true,
   });
   logger.info("CUSTOMER_DELIVERY_COMPLETED", {
     organizationId,
