@@ -541,4 +541,65 @@ describe("channel secret loaders", () => {
       retryable: false,
     });
   });
+
+  it("skips the account reread when an active Telegram account was already verified", async () => {
+    const telegramToken = "123456:AA" + "z".repeat(30);
+    const from = vi.fn().mockImplementation((table: string) => {
+      if (table === "channel_accounts") {
+        throw new Error("account reread should be skipped");
+      }
+      if (table === "channel_account_secrets") {
+        return {
+          select: vi.fn().mockReturnValue({
+            eq: vi.fn().mockReturnValue({
+              eq: vi.fn().mockReturnValue({
+                maybeSingle: vi.fn().mockResolvedValue({
+                  data: { provider_access_token: telegramToken },
+                  error: null,
+                }),
+              }),
+            }),
+          }),
+        };
+      }
+      return {};
+    });
+    vi.mocked(createClient).mockResolvedValue({
+      from,
+    } as unknown as Awaited<ReturnType<typeof createClient>>);
+
+    await expect(
+      loadTelegramDeliveryCredentials(ORG_A, ACCOUNT_ID, {
+        verifiedAccount: {
+          channel: "telegram",
+          status: "active",
+          providerDestinationId: "vg_sales_bot",
+        },
+      })
+    ).resolves.toEqual({ ok: true, accessToken: telegramToken });
+    expect(from).not.toHaveBeenCalledWith("channel_accounts");
+    expect(from).toHaveBeenCalledWith("channel_account_secrets");
+  });
+
+  it("does not read the bot token when the verified account is not active Telegram", async () => {
+    const from = vi.fn();
+    vi.mocked(createClient).mockResolvedValue({
+      from,
+    } as unknown as Awaited<ReturnType<typeof createClient>>);
+
+    await expect(
+      loadTelegramDeliveryCredentials(ORG_A, ACCOUNT_ID, {
+        verifiedAccount: {
+          channel: "whatsapp",
+          status: "active",
+          providerDestinationId: "123456789012345",
+        },
+      })
+    ).resolves.toEqual({
+      ok: false,
+      errorCode: "CREDENTIALS_UNAVAILABLE",
+      retryable: false,
+    });
+    expect(from).not.toHaveBeenCalled();
+  });
 });

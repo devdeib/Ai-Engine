@@ -21,6 +21,21 @@ import type {
   ChannelDeliverySendResult,
 } from "@/modules/channels/adapters/types";
 
+function logTelegramSendTiming(
+  input: ChannelDeliverySendInput,
+  credentialMs: number,
+  telegramHttpMs: number
+): void {
+  logger.info("FORENSIC_TELEGRAM_SEND", {
+    organizationId: input.organizationId,
+    messageId: input.messageId,
+    traceId: input.traceId ?? null,
+    credentialMs,
+    telegramHttpMs,
+    skippedAccountReread: Boolean(input.verifiedAccount),
+  });
+}
+
 function logTelegramDeliveryFailure(
   input: ChannelDeliverySendInput,
   classified: Pick<
@@ -67,11 +82,17 @@ export function createTelegramDeliveryAdapter(deps: {
     async send(input: ChannelDeliverySendInput): Promise<ChannelDeliverySendResult> {
       void input.idempotencyKey;
 
+      const credentialStarted = Date.now();
       const credentials = await loadCredentials(
         input.organizationId,
-        input.channelAccountId
+        input.channelAccountId,
+        input.verifiedAccount
+          ? { verifiedAccount: input.verifiedAccount }
+          : undefined
       );
+      const credentialMs = Date.now() - credentialStarted;
       if (!credentials.ok) {
+        logTelegramSendTiming(input, credentialMs, 0);
         logTelegramDeliveryFailure(input, { errorCode: credentials.errorCode });
         return {
           ok: false,
@@ -81,6 +102,7 @@ export function createTelegramDeliveryAdapter(deps: {
       }
 
       let response: { status: number; body: unknown };
+      const httpStarted = Date.now();
       try {
         response = await callTelegramBotMethod({
           accessToken: credentials.accessToken,
@@ -92,6 +114,7 @@ export function createTelegramDeliveryAdapter(deps: {
           fetchImpl: deps.fetchImpl,
         });
       } catch (error) {
+        logTelegramSendTiming(input, credentialMs, Date.now() - httpStarted);
         const classified = classifyTelegramNetworkError(error);
         return {
           ok: false,
@@ -99,6 +122,8 @@ export function createTelegramDeliveryAdapter(deps: {
           retryable: classified.retryable,
         };
       }
+      const telegramHttpMs = Date.now() - httpStarted;
+      logTelegramSendTiming(input, credentialMs, telegramHttpMs);
 
       if (response.status < 200 || response.status >= 300 || !telegramApiOk(response.body)) {
         const classified = classifyTelegramHttpError(response.status, response.body);

@@ -151,12 +151,17 @@ export async function buildAiContext(input: {
           )
         : Promise.resolve(null)
     ),
+    /* getLead() in this same batch is the lead-in-org gate. Skipping the
+       duplicate existence read keeps each side list to one scoped query.
+       Rows are still filtered by organization_id and lead_id, and they are
+       discarded if getLead rejects the turn. */
     timed("listFollowUps", () =>
       listLeadFollowUps(
         input.organizationId,
         input.userId,
         conversation.lead_id,
-        { page: 1, limit: AI_CONTEXT_SIDE_LIMIT }
+        { page: 1, limit: AI_CONTEXT_SIDE_LIMIT },
+        { skipLeadExistenceCheck: true }
       )
     ),
     timed("listAppointments", () =>
@@ -164,7 +169,8 @@ export async function buildAiContext(input: {
         input.organizationId,
         input.userId,
         conversation.lead_id,
-        { page: 1, limit: AI_CONTEXT_SIDE_LIMIT }
+        { page: 1, limit: AI_CONTEXT_SIDE_LIMIT },
+        { skipLeadExistenceCheck: true }
       )
     ),
     timed("listActivities", () =>
@@ -172,7 +178,8 @@ export async function buildAiContext(input: {
         input.organizationId,
         input.userId,
         conversation.lead_id,
-        { page: 1, limit: AI_CONTEXT_SIDE_LIMIT }
+        { page: 1, limit: AI_CONTEXT_SIDE_LIMIT },
+        { skipLeadExistenceCheck: true }
       )
     ),
   ]);
@@ -183,6 +190,8 @@ export async function buildAiContext(input: {
     conversationId: input.conversationId,
     parallelTotalMs: parallelTotal,
     messagesSkipped: !needsMessages,
+    leadExistenceCheckSkipped: true,
+    leadVerifiedBy: "getLead",
     ...timings,
   });
 

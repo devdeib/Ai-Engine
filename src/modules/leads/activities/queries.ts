@@ -81,14 +81,19 @@ export async function listLeadActivities(
   organizationId: string,
   userId: string | null,
   leadId: string,
-  pagination: ActivitiesPagination = { page: 1, limit: 20 }
+  pagination: ActivitiesPagination = { page: 1, limit: 20 },
+  options?: { skipLeadExistenceCheck?: boolean }
 ): Promise<LeadActivity[]> {
   if (userId !== null) {
     await requireOrgMembership(organizationId, userId);
   }
 
   const supabase = await createClient();
-  await assertLeadInOrg(supabase, leadId, organizationId);
+  /* Default path still verifies the lead first and does not query activities
+     when that check fails. AI context skips only this extra round trip. */
+  if (!options?.skipLeadExistenceCheck) {
+    await assertLeadInOrg(supabase, leadId, organizationId);
+  }
 
   const { page, limit } = pagination;
   const offset = (page - 1) * limit;

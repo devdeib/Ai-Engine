@@ -22,6 +22,12 @@ export interface ChannelInboundAdapter {
   ): Promise<ChannelInboundAdapterResult>;
 }
 
+export interface ChannelDeliveryVerifiedAccount {
+  channel: string;
+  status: string;
+  providerDestinationId: string | null;
+}
+
 export interface ChannelDeliverySendInput {
   organizationId: string;
   channelAccountId: string;
@@ -30,6 +36,13 @@ export interface ChannelDeliverySendInput {
   destination: string;
   body: string;
   idempotencyKey: string;
+  /** Inbound message id when known. Used only to correlate logs and traces. */
+  traceId?: string;
+  /**
+   * Account row already loaded for this send, scoped to organizationId.
+   * Telegram uses it to avoid a second account read before loading the bot token.
+   */
+  verifiedAccount?: ChannelDeliveryVerifiedAccount;
 }
 
 export type ChannelDeliverySendResult =

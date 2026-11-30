@@ -224,6 +224,38 @@ describe("listLeadActivities — lead belongs to organization", () => {
     await expect(listLeadActivities(ORG_A, USER_1, LEAD_1)).rejects.toThrow(NotFoundError);
     expect(activitiesRange).not.toHaveBeenCalled();
   });
+
+  it("skips the lead lookup when the caller already verified the lead and still scopes activities", async () => {
+    const row = makeActivityRow();
+    const range = vi.fn().mockResolvedValue({ data: [row], error: null });
+    const order = vi.fn().mockReturnValue({ range });
+    const eqLead = vi.fn().mockReturnValue({ order });
+    const eqOrg = vi.fn().mockReturnValue({ eq: eqLead });
+    const from = vi.fn().mockImplementation((table: string) => {
+      if (table === "leads") {
+        throw new Error("lead lookup should be skipped");
+      }
+      if (table === "lead_activities") {
+        return { select: vi.fn().mockReturnValue({ eq: eqOrg }) };
+      }
+      return {};
+    });
+    vi.mocked(createClient).mockResolvedValue({ from } as never);
+
+    await expect(
+      listLeadActivities(
+        ORG_A,
+        USER_1,
+        LEAD_1,
+        { page: 1, limit: 5 },
+        { skipLeadExistenceCheck: true }
+      )
+    ).resolves.toEqual([row]);
+    expect(from).not.toHaveBeenCalledWith("leads");
+    expect(eqOrg).toHaveBeenCalledWith("organization_id", ORG_A);
+    expect(eqLead).toHaveBeenCalledWith("lead_id", LEAD_1);
+    expect(requireOrgMembership).toHaveBeenCalledWith(ORG_A, USER_1);
+  });
 });
 
 // ---------------------------------------------------------------------------

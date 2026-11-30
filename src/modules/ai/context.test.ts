@@ -183,6 +183,28 @@ describe("buildAiContext", () => {
       conversationId: CONV_1,
     });
 
+    expect(getLead).toHaveBeenCalledWith(LEAD_1, ORG_A, USER_1);
+    expect(listLeadFollowUps).toHaveBeenCalledWith(
+      ORG_A,
+      USER_1,
+      LEAD_1,
+      { page: 1, limit: 5 },
+      { skipLeadExistenceCheck: true }
+    );
+    expect(listLeadAppointments).toHaveBeenCalledWith(
+      ORG_A,
+      USER_1,
+      LEAD_1,
+      { page: 1, limit: 5 },
+      { skipLeadExistenceCheck: true }
+    );
+    expect(listLeadActivities).toHaveBeenCalledWith(
+      ORG_A,
+      USER_1,
+      LEAD_1,
+      { page: 1, limit: 5 },
+      { skipLeadExistenceCheck: true }
+    );
     expect(context.organization.name).toBe("Acme Realty");
     expect(context.organization.salesProfile).toEqual(EMPTY_AI_SALES_PROFILE);
     expect(context.lead.firstName).toBe("Ahmed");
@@ -333,6 +355,14 @@ describe("buildAiContext", () => {
       conversationId: CONV_1,
     });
     expect(getOrganizationName).toHaveBeenCalledWith(ORG_A);
+    expect(getLead).toHaveBeenCalledWith(LEAD_1, ORG_A, null);
+    expect(listLeadActivities).toHaveBeenCalledWith(
+      ORG_A,
+      null,
+      LEAD_1,
+      { page: 1, limit: 5 },
+      { skipLeadExistenceCheck: true }
+    );
     expect(getOrganizationSalesProfile).toHaveBeenCalledWith(ORG_A, null);
     expect(context.organization.name).toBe("Acme Realty");
     expect(context.organization.salesProfile).toEqual(EMPTY_AI_SALES_PROFILE);

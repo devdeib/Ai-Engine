@@ -112,14 +112,18 @@ export async function listLeadAppointments(
   organizationId: string,
   userId: string | null,
   leadId: string,
-  pagination: AppointmentsPagination = { page: 1, limit: 20 }
+  pagination: AppointmentsPagination = { page: 1, limit: 20 },
+  options?: { skipLeadExistenceCheck?: boolean }
 ): Promise<Appointment[]> {
   if (userId !== null) {
     await requireOrgMembership(organizationId, userId);
   }
 
   const supabase = await createClient();
-  await assertLeadInOrg(supabase, leadId, organizationId);
+  /* See listLeadFollowUps. The list stays organization_id + lead_id scoped. */
+  if (!options?.skipLeadExistenceCheck) {
+    await assertLeadInOrg(supabase, leadId, organizationId);
+  }
 
   const { page, limit } = pagination;
   const offset = (page - 1) * limit;

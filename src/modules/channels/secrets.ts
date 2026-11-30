@@ -191,42 +191,57 @@ export async function loadSmsDeliveryCredentials(
   };
 }
 
+export interface VerifiedTelegramAccount {
+  channel: string;
+  status: string;
+  providerDestinationId: string | null;
+}
+
+function telegramAccountCanSend(account: {
+  channel?: string;
+  status?: string;
+  providerDestinationId?: string | null;
+}): boolean {
+  return (
+    account.channel === "telegram" &&
+    account.status === "active" &&
+    Boolean(account.providerDestinationId)
+  );
+}
+
+function logTelegramCredentialLoad(input: {
+  organizationId: string;
+  accountQueryMs: number;
+  secretQueryMs: number;
+  skippedAccountReread: boolean;
+  queriedSecret: boolean;
+}): void {
+  logger.info("FORENSIC_TELEGRAM_CREDENTIALS", {
+    organizationId: input.organizationId,
+    accountQueryMs: input.accountQueryMs,
+    secretQueryMs: input.secretQueryMs,
+    skippedAccountReread: input.skippedAccountReread,
+    queriedSecret: input.queriedSecret,
+    totalMs: input.accountQueryMs + input.secretQueryMs,
+  });
+}
+
 export async function loadTelegramDeliveryCredentials(
   organizationId: string,
-  channelAccountId: string
+  channelAccountId: string,
+  options?: { verifiedAccount?: VerifiedTelegramAccount }
 ): Promise<TelegramDeliveryCredentialLoad> {
-  const supabase = await createClient();
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const accountResult = await (supabase.from("channel_accounts") as any)
-    .select("id, organization_id, channel, status, provider_destination_id")
-    .eq("id", channelAccountId)
-    .eq("organization_id", organizationId)
-    .maybeSingle();
+  let accountQueryMs = 0;
+  const verified = options?.verifiedAccount;
 
-  if (accountResult.error) {
-    logger.warn("Telegram delivery credentials query failed", {
+  if (verified && !telegramAccountCanSend(verified)) {
+    logTelegramCredentialLoad({
       organizationId,
-      code: "CREDENTIALS_QUERY_FAILED",
+      accountQueryMs: 0,
+      secretQueryMs: 0,
+      skippedAccountReread: true,
+      queriedSecret: false,
     });
-    return {
-      ok: false,
-      errorCode: "CREDENTIALS_QUERY_FAILED",
-      retryable: true,
-    };
-  }
-
-  const account = accountResult.data as {
-    channel?: string;
-    status?: string;
-    provider_destination_id?: string;
-  } | null;
-
-  if (
-    !account ||
-    account.channel !== "telegram" ||
-    account.status !== "active" ||
-    !account.provider_destination_id
-  ) {
     return {
       ok: false,
       errorCode: "CREDENTIALS_UNAVAILABLE",
@@ -234,19 +249,88 @@ export async function loadTelegramDeliveryCredentials(
     };
   }
 
+  const supabase = await createClient();
+
+  if (!verified) {
+    const accountStart = Date.now();
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const accountResult = await (supabase.from("channel_accounts") as any)
+      .select("id, organization_id, channel, status, provider_destination_id")
+      .eq("id", channelAccountId)
+      .eq("organization_id", organizationId)
+      .maybeSingle();
+    accountQueryMs = Date.now() - accountStart;
+
+    if (accountResult.error) {
+      logger.warn("Telegram delivery credentials query failed", {
+        organizationId,
+        code: "CREDENTIALS_QUERY_FAILED",
+      });
+      logTelegramCredentialLoad({
+        organizationId,
+        accountQueryMs,
+        secretQueryMs: 0,
+        skippedAccountReread: false,
+        queriedSecret: false,
+      });
+      return {
+        ok: false,
+        errorCode: "CREDENTIALS_QUERY_FAILED",
+        retryable: true,
+      };
+    }
+
+    const account = accountResult.data as {
+      channel?: string;
+      status?: string;
+      provider_destination_id?: string;
+    } | null;
+
+    if (
+      !telegramAccountCanSend({
+        channel: account?.channel,
+        status: account?.status,
+        providerDestinationId: account?.provider_destination_id ?? null,
+      })
+    ) {
+      logTelegramCredentialLoad({
+        organizationId,
+        accountQueryMs,
+        secretQueryMs: 0,
+        skippedAccountReread: false,
+        queriedSecret: false,
+      });
+      return {
+        ok: false,
+        errorCode: "CREDENTIALS_UNAVAILABLE",
+        retryable: false,
+      };
+    }
+  }
+
   // Outbound send only needs the Bot API token. webhook_secret is inbound-only
-  // and must not gate delivery.
+  // and must not gate delivery. The token is read only after the account is
+  // known to be an active Telegram account.
+  const secretStart = Date.now();
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const secretResult = await (supabase.from("channel_account_secrets") as any)
     .select("provider_access_token")
     .eq("channel_account_id", channelAccountId)
     .eq("organization_id", organizationId)
     .maybeSingle();
+  const secretQueryMs = Date.now() - secretStart;
 
   if (secretResult.error) {
     logger.warn("Telegram delivery credentials query failed", {
       organizationId,
       code: "CREDENTIALS_QUERY_FAILED",
+    });
+    logTelegramCredentialLoad({
+      organizationId,
+      accountQueryMs,
+      secretQueryMs,
+      skippedAccountReread: Boolean(verified),
+      queriedSecret: true,
     });
     return {
       ok: false,
@@ -256,6 +340,13 @@ export async function loadTelegramDeliveryCredentials(
   }
 
   if (!secretResult.data) {
+    logTelegramCredentialLoad({
+      organizationId,
+      accountQueryMs,
+      secretQueryMs,
+      skippedAccountReread: Boolean(verified),
+      queriedSecret: true,
+    });
     return {
       ok: false,
       errorCode: "CREDENTIALS_UNAVAILABLE",
@@ -268,6 +359,13 @@ export async function loadTelegramDeliveryCredentials(
       ? secretResult.data.provider_access_token
       : "";
   if (!accessToken) {
+    logTelegramCredentialLoad({
+      organizationId,
+      accountQueryMs,
+      secretQueryMs,
+      skippedAccountReread: Boolean(verified),
+      queriedSecret: true,
+    });
     return {
       ok: false,
       errorCode: "PROVIDER_TOKEN_MISSING",
@@ -275,5 +373,12 @@ export async function loadTelegramDeliveryCredentials(
     };
   }
 
+  logTelegramCredentialLoad({
+    organizationId,
+    accountQueryMs,
+    secretQueryMs,
+    skippedAccountReread: Boolean(verified),
+    queriedSecret: true,
+  });
   return { ok: true, accessToken };
 }

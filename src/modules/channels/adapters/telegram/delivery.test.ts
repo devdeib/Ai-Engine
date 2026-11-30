@@ -217,6 +217,42 @@ describe("telegramDeliveryAdapter", () => {
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
+  it("forwards a preverified account and does not log the token, chat, or body", async () => {
+    fetchImpl.mockResolvedValue(
+      jsonResponse(200, { ok: true, result: { message_id: 88 } })
+    );
+    await adapter.send({
+      ...sendInput(),
+      traceId: "inbound-1",
+      verifiedAccount: {
+        channel: "telegram",
+        status: "active",
+        providerDestinationId: "vg_sales_bot",
+      },
+    });
+    expect(loadCredentials).toHaveBeenCalledWith(ORG_A, ACCOUNT_ID, {
+      verifiedAccount: {
+        channel: "telegram",
+        status: "active",
+        providerDestinationId: "vg_sales_bot",
+      },
+    });
+    const timing = vi.mocked(logger.info).mock.calls.find(
+      (call) => call[0] === "FORENSIC_TELEGRAM_SEND"
+    );
+    expect(timing?.[1]).toEqual(
+      expect.objectContaining({
+        organizationId: ORG_A,
+        messageId: MSG_1,
+        traceId: "inbound-1",
+        skippedAccountReread: true,
+      })
+    );
+    expect(loggedOutput()).not.toContain(BOT_TOKEN);
+    expect(loggedOutput()).not.toContain(CHAT_ID);
+    expect(loggedOutput()).not.toContain(BODY);
+  });
+
   it("retries when credential loading hits a database query failure", async () => {
     loadCredentials.mockResolvedValueOnce({
       ok: false,

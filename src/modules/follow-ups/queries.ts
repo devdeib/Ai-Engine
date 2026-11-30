@@ -111,14 +111,21 @@ export async function listLeadFollowUps(
   organizationId: string,
   userId: string | null,
   leadId: string,
-  pagination: FollowUpsPagination = { page: 1, limit: 20 }
+  pagination: FollowUpsPagination = { page: 1, limit: 20 },
+  options?: { skipLeadExistenceCheck?: boolean }
 ): Promise<LeadFollowUp[]> {
   if (userId !== null) {
     await requireOrgMembership(organizationId, userId);
   }
 
   const supabase = await createClient();
-  await assertLeadInOrg(supabase, leadId, organizationId);
+  /* Default callers still prove the lead is in this organization before the
+     list runs. AI context passes skipLeadExistenceCheck because getLead()
+     rejects the turn for a missing or cross-tenant lead, and this query is
+     still filtered by organization_id and lead_id. */
+  if (!options?.skipLeadExistenceCheck) {
+    await assertLeadInOrg(supabase, leadId, organizationId);
+  }
 
   const { page, limit } = pagination;
   const offset = (page - 1) * limit;
