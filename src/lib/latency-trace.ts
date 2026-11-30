@@ -19,6 +19,19 @@ export interface LatencyStage {
   ts: number;
 }
 
+export interface IngestPhaseTimings {
+  accountMs: number;
+  verifyMs: number;
+  findRefMs: number;
+  identityMs: number;
+  senderNameMs: number;
+  openConversationMs: number;
+  persistInboundMs: number;
+  aiJobCreateMs: number;
+  ingestWallMs: number;
+  duplicate: boolean;
+}
+
 export interface LatencyTrace {
   inboundMessageId: string;
   organizationId: string;
@@ -27,6 +40,11 @@ export interface LatencyTrace {
   stages: LatencyStage[];
   openaiCalls: OpenAiCallTiming[];
   startedAt: number;
+  webhookEnteredAt: number;
+  ingest: IngestPhaseTimings | null;
+  afterDelayMs: number | null;
+  queueWaitMs: number | null;
+  e2eEmitted: boolean;
 }
 
 export interface OpenAiCallTiming {
@@ -59,17 +77,103 @@ export function startLatencyTrace(input: {
   organizationId: string;
   conversationId: string;
   channel: string;
+  webhookEnteredAt?: number;
 }): void {
   cleanup();
+  const existing = activeTraces.get(input.inboundMessageId);
+  if (existing) return;
   const now = Date.now();
+  const webhookEnteredAt = input.webhookEnteredAt ?? now;
   activeTraces.set(input.inboundMessageId, {
     inboundMessageId: input.inboundMessageId,
     organizationId: input.organizationId,
     conversationId: input.conversationId,
     channel: input.channel,
-    stages: [{ name: "trace_started", ts: now }],
+    stages: [
+      { name: "webhook_entered", ts: webhookEnteredAt },
+      { name: "trace_started", ts: now },
+    ],
     openaiCalls: [],
-    startedAt: now,
+    startedAt: webhookEnteredAt,
+    webhookEnteredAt,
+    ingest: null,
+    afterDelayMs: null,
+    queueWaitMs: null,
+    e2eEmitted: false,
+  });
+}
+
+export function recordIngestPhases(
+  inboundMessageId: string,
+  phases: IngestPhaseTimings
+): void {
+  const trace = activeTraces.get(inboundMessageId);
+  if (!trace) return;
+  trace.ingest = phases;
+  trace.stages.push({ name: "ingest_complete", ts: Date.now() });
+}
+
+export function recordAfterDelay(inboundMessageId: string, afterDelayMs: number): void {
+  const trace = activeTraces.get(inboundMessageId);
+  if (!trace) return;
+  trace.afterDelayMs = afterDelayMs;
+}
+
+export function recordQueueWait(inboundMessageId: string, queueWaitMs: number): void {
+  const trace = activeTraces.get(inboundMessageId);
+  if (!trace) return;
+  trace.queueWaitMs = queueWaitMs;
+}
+
+export interface ZeusE2EFields {
+  contextLoadMs?: number | null;
+  domainGateMs?: number | null;
+  modelMs?: number | null;
+  toolMs?: number | null;
+  outboundPersistMs?: number | null;
+  postPersistMs?: number | null;
+  deliveryEnqueueMs?: number | null;
+  deliveryDrainMs?: number | null;
+  domainDecision?: string | null;
+  outcome?: string | null;
+}
+
+export function emitZeusE2ELatency(
+  inboundMessageId: string,
+  fields: ZeusE2EFields = {}
+): void {
+  const trace = activeTraces.get(inboundMessageId);
+  if (!trace || trace.e2eEmitted) return;
+  trace.e2eEmitted = true;
+  const now = Date.now();
+  const ingest = trace.ingest;
+  logger.info("ZEUS_E2E_LATENCY", {
+    traceId: trace.inboundMessageId,
+    organizationId: trace.organizationId,
+    channel: trace.channel,
+    totalElapsedMs: now - trace.webhookEnteredAt,
+    accountMs: ingest?.accountMs ?? null,
+    verifyMs: ingest?.verifyMs ?? null,
+    findRefMs: ingest?.findRefMs ?? null,
+    identityMs: ingest?.identityMs ?? null,
+    senderNameMs: ingest?.senderNameMs ?? null,
+    openConversationMs: ingest?.openConversationMs ?? null,
+    persistInboundMs: ingest?.persistInboundMs ?? null,
+    aiJobCreateMs: ingest?.aiJobCreateMs ?? null,
+    ingestWallMs: ingest?.ingestWallMs ?? null,
+    duplicateWebhook: ingest?.duplicate ?? null,
+    afterDelayMs: trace.afterDelayMs,
+    queueWaitMs: trace.queueWaitMs,
+    contextLoadMs: fields.contextLoadMs ?? null,
+    domainGateMs: fields.domainGateMs ?? null,
+    modelMs: fields.modelMs ?? null,
+    toolMs: fields.toolMs ?? null,
+    outboundPersistMs: fields.outboundPersistMs ?? null,
+    postPersistMs: fields.postPersistMs ?? null,
+    deliveryEnqueueMs: fields.deliveryEnqueueMs ?? null,
+    deliveryDrainMs: fields.deliveryDrainMs ?? null,
+    domainDecision: fields.domainDecision ?? null,
+    outcome: fields.outcome ?? null,
   });
 }
 

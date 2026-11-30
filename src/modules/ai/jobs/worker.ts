@@ -8,7 +8,7 @@ import { createAdminClient } from "@/lib/supabase/admin";
 import { runWithSupabaseClientOverride } from "@/lib/supabase/client-override";
 import { ConflictError } from "@/lib/errors";
 import { logger } from "@/lib/logger";
-import { recordStage } from "@/lib/latency-trace";
+import { recordQueueWait, recordStage } from "@/lib/latency-trace";
 import { processConversationMessage } from "@/modules/ai/service";
 import {
   channelIngressPrincipal,
@@ -56,10 +56,12 @@ async function drainDueAiJobs(
     recordStage(job.inbound_message_id, "ai_job_claimed");
     const createdAtMs = Date.parse(job.created_at);
     if (Number.isFinite(createdAtMs)) {
+      const queueWaitMs = Math.max(0, Date.now() - createdAtMs);
+      recordQueueWait(job.inbound_message_id, queueWaitMs);
       logger.info("AI_JOB_QUEUE_WAIT", {
         organizationId: job.organization_id,
         traceId: job.inbound_message_id,
-        queueWaitMs: Math.max(0, Date.now() - createdAtMs),
+        queueWaitMs,
       });
     }
     await executeClaimedJob(job);

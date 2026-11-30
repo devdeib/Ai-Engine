@@ -67,7 +67,7 @@ import type { AiSalesRecommendationDecision } from "@/modules/ai/recommendation/
 import { executeFromRecommendation } from "@/modules/ai/execution/execute";
 import { AiSalesRecommendationExecutionError } from "@/modules/ai/execution/errors";
 import { logger } from "@/lib/logger";
-import { recordStage } from "@/lib/latency-trace";
+import { emitZeusE2ELatency, recordStage } from "@/lib/latency-trace";
 import {
   auditActorFromPrincipal,
   principalUserId,
@@ -127,9 +127,9 @@ export async function processConversationMessage(
     await requireOrgMembership(organizationId, principal.userId);
   }
 
-  /* Conversation and recent messages are independent once org/user are known.
-     Load them concurrently. Each call still enforces its own membership and
-     conversation/org scope checks — no shared cache, no skipped isolation. */
+  /* Conversation and recent messages load concurrently. Membership still runs
+     for operator callers. The message query stays scoped by organization_id
+     and conversation_id; getConversation is the existence gate for this turn. */
   const loadStart = Date.now();
   let convDuration = 0;
   let msgDuration = 0;
@@ -150,7 +150,8 @@ export async function processConversationMessage(
         organizationId,
         userId,
         conversationId,
-        AI_CONTEXT_MESSAGE_LIMIT
+        AI_CONTEXT_MESSAGE_LIMIT,
+        { conversationAlreadyVerified: true }
       );
       msgDuration = Date.now() - start;
       return result;
@@ -190,6 +191,14 @@ export async function processConversationMessage(
       messages,
       reason: decision.reason,
     });
+    const skippedInbound = [...messages]
+      .reverse()
+      .find((message) => message.direction === "inbound");
+    if (skippedInbound) {
+      emitZeusE2ELatency(skippedInbound.id, {
+        outcome: decision.reason === "requires_human" ? "escalated" : "skipped",
+      });
+    }
     if (decision.reason === "requires_human") {
       return { outcome: "escalated", reason: "requires_human" };
     }
@@ -308,6 +317,7 @@ export async function processConversationMessage(
   /* ------------------------------------------------------------------ */
 
   if (traceId) recordStage(traceId, "message_persist_start");
+  const persistStarted = Date.now();
   const supabase = await createClient();
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const { data, error } = await (supabase.from("messages") as any)
@@ -329,6 +339,7 @@ export async function processConversationMessage(
   if (error || !data) {
     throw new Error("Failed to persist AI message");
   }
+  const outboundPersistMs = Date.now() - persistStarted;
   if (traceId) recordStage(traceId, "message_persisted");
 
   /* Activity logging and conversation recency bump are independent. */
@@ -344,6 +355,7 @@ export async function processConversationMessage(
         leadId: conversation.lead_id,
         type: "ai",
         content: aiResponseGeneratedContent(),
+        leadAlreadyVerified: true,
       });
       activityDuration = Date.now() - start;
       return result;
@@ -381,11 +393,13 @@ export async function processConversationMessage(
     });
   }
   const message = data as Pick<Message, "id">;
+  const enqueueStarted = Date.now();
   await enqueueOutboundDeliveryIfExternal({
     organizationId,
     conversation,
     messageId: message.id,
   });
+  const deliveryEnqueueMs = Date.now() - enqueueStarted;
   if (traceId) recordStage(traceId, "delivery_enqueued");
 
   /* ------------------------------------------------------------------ */
@@ -421,6 +435,20 @@ export async function processConversationMessage(
     deliveryDrainIncludesClaim: true,
     deliveryDrainMayIncludeOtherDueJobs: true,
   });
+  if (traceId) {
+    emitZeusE2ELatency(traceId, {
+      contextLoadMs,
+      domainGateMs: domainGate.durationMs,
+      modelMs,
+      toolMs,
+      outboundPersistMs,
+      postPersistMs: postPersistWallMs,
+      deliveryEnqueueMs,
+      deliveryDrainMs,
+      domainDecision: domainGate.decision,
+      outcome: "responded",
+    });
+  }
   logger.info("CUSTOMER_DELIVERY_COMPLETED", {
     organizationId,
     conversationId,

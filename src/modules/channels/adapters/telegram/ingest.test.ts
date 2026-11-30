@@ -198,9 +198,11 @@ function installStore(store: Store) {
           select: vi.fn().mockReturnValue({
             eq: vi.fn().mockReturnValue({
               eq: vi.fn().mockReturnValue({
-                maybeSingle: vi.fn().mockResolvedValue({
-                  data: store.identities[0] ?? null,
-                  error: null,
+                eq: vi.fn().mockReturnValue({
+                  maybeSingle: vi.fn().mockResolvedValue({
+                    data: store.identities[0] ?? null,
+                    error: null,
+                  }),
                 }),
               }),
             }),
@@ -301,14 +303,17 @@ function installStore(store: Store) {
         return {
           select: vi.fn().mockReturnValue({
             eq: vi.fn().mockReturnValue({
-              maybeSingle: vi.fn().mockResolvedValue({
-                data: store.messages[0]
-                  ? {
-                      id: store.messages[0].id,
-                      conversation_id: store.messages[0].conversation_id,
-                    }
-                  : null,
-                error: null,
+              eq: vi.fn().mockReturnValue({
+                maybeSingle: vi.fn().mockResolvedValue({
+                  data: store.messages[0]
+                    ? {
+                        id: store.messages[0].id,
+                        conversation_id: store.messages[0].conversation_id,
+                        organization_id: store.messages[0].organization_id,
+                      }
+                    : null,
+                  error: null,
+                }),
               }),
             }),
           }),
@@ -320,14 +325,18 @@ function installStore(store: Store) {
             eq: vi.fn().mockReturnValue({
               eq: vi.fn().mockReturnValue({
                 eq: vi.fn().mockReturnValue({
-                  maybeSingle: vi.fn().mockResolvedValue({
-                    data: store.refs[0]
-                      ? {
-                          message_id: store.refs[0].message_id,
-                          channel_identity_id: store.refs[0].channel_identity_id,
-                        }
-                      : null,
-                    error: null,
+                  eq: vi.fn().mockReturnValue({
+                    maybeSingle: vi.fn().mockResolvedValue({
+                      data: store.refs[0]
+                        ? {
+                            message_id: store.refs[0].message_id,
+                            channel_identity_id: store.refs[0].channel_identity_id,
+                            organization_id: store.refs[0].organization_id,
+                            messages: store.refs[0].embedded_message,
+                          }
+                        : null,
+                      error: null,
+                    }),
                   }),
                 }),
               }),
@@ -632,6 +641,91 @@ describe("Telegram ingest contract", () => {
         first_name: "Noura",
         last_name: "Hassan",
       })
+    );
+  });
+
+  it("reuses an embedded inbound message without a second message read", async () => {
+    const store = emptyStore();
+    store.messages = [{ id: MSG_1, conversation_id: CONV_1, organization_id: ORG_A }];
+    store.refs = [
+      {
+        message_id: MSG_1,
+        conversation_id: CONV_1,
+        channel_identity_id: IDENTITY_ID,
+        provider_message_id: "9001",
+        organization_id: ORG_A,
+        embedded_message: {
+          id: MSG_1,
+          conversation_id: CONV_1,
+          organization_id: ORG_A,
+        },
+      },
+    ];
+    installStore(store);
+    const client = await createClient();
+
+    await ingestChannelWebhook({
+      channelAccountId: ACCOUNT_ID,
+      rawBody: textBody(),
+      headers: secretHeaders(),
+    });
+
+    expect(client.from).not.toHaveBeenCalledWith("messages");
+    expect(store.messages).toHaveLength(1);
+    expect(enqueueAiExecutionJob).toHaveBeenCalledWith(
+      expect.objectContaining({
+        organizationId: ORG_A,
+        conversationId: CONV_1,
+        inboundMessageId: MSG_1,
+        channelIdentityId: IDENTITY_ID,
+      })
+    );
+  });
+
+  it("does not attach a duplicate webhook to another organization's message", async () => {
+    const foreignOrg = "bbbbbbbb-0000-0000-0000-000000000002";
+    const foreignConversation = "dddddddd-0000-4000-8000-0000000000dd";
+    const store = emptyStore();
+    store.refs = [
+      {
+        message_id: MSG_1,
+        conversation_id: foreignConversation,
+        channel_identity_id: IDENTITY_ID,
+        provider_message_id: "9001",
+        organization_id: foreignOrg,
+        embedded_message: {
+          id: MSG_1,
+          conversation_id: foreignConversation,
+          organization_id: foreignOrg,
+        },
+      },
+    ];
+    store.messages = [
+      {
+        id: MSG_1,
+        conversation_id: foreignConversation,
+        organization_id: foreignOrg,
+      },
+    ];
+    installStore(store);
+    const client = await createClient();
+
+    await ingestChannelWebhook({
+      channelAccountId: ACCOUNT_ID,
+      rawBody: textBody(),
+      headers: secretHeaders(),
+    });
+
+    expect(client.rpc).toHaveBeenCalledWith(
+      "persist_channel_inbound",
+      expect.objectContaining({
+        p_organization_id: ORG_A,
+        p_conversation_id: CONV_1,
+      })
+    );
+    expect(client.rpc).not.toHaveBeenCalledWith(
+      "persist_channel_inbound",
+      expect.objectContaining({ p_conversation_id: foreignConversation })
     );
   });
 

@@ -218,9 +218,11 @@ function installStore(store: Store) {
           select: vi.fn().mockReturnValue({
             eq: vi.fn().mockReturnValue({
               eq: vi.fn().mockReturnValue({
-                maybeSingle: vi.fn().mockResolvedValue({
-                  data: store.identities[0] ?? null,
-                  error: null,
+                eq: vi.fn().mockReturnValue({
+                  maybeSingle: vi.fn().mockResolvedValue({
+                    data: store.identities[0] ?? null,
+                    error: null,
+                  }),
                 }),
               }),
             }),
@@ -302,14 +304,17 @@ function installStore(store: Store) {
         return {
           select: vi.fn().mockReturnValue({
             eq: vi.fn().mockReturnValue({
-              maybeSingle: vi.fn().mockResolvedValue({
-                data: store.messages[0]
-                  ? {
-                      id: store.messages[0].id,
-                      conversation_id: store.messages[0].conversation_id,
-                    }
-                  : null,
-                error: null,
+              eq: vi.fn().mockReturnValue({
+                maybeSingle: vi.fn().mockResolvedValue({
+                  data: store.messages[0]
+                    ? {
+                        id: store.messages[0].id,
+                        conversation_id: store.messages[0].conversation_id,
+                        organization_id: store.messages[0].organization_id,
+                      }
+                    : null,
+                  error: null,
+                }),
               }),
             }),
           }),
@@ -321,14 +326,18 @@ function installStore(store: Store) {
             eq: vi.fn().mockReturnValue({
               eq: vi.fn().mockReturnValue({
                 eq: vi.fn().mockReturnValue({
-                  maybeSingle: vi.fn().mockResolvedValue({
-                    data: store.refs[0]
-                      ? {
-                          message_id: store.refs[0].message_id,
-                          channel_identity_id: store.refs[0].channel_identity_id,
-                        }
-                      : null,
-                    error: null,
+                  eq: vi.fn().mockReturnValue({
+                    maybeSingle: vi.fn().mockResolvedValue({
+                      data: store.refs[0]
+                        ? {
+                            message_id: store.refs[0].message_id,
+                            channel_identity_id: store.refs[0].channel_identity_id,
+                            organization_id: store.refs[0].organization_id,
+                            messages: store.refs[0].embedded_message,
+                          }
+                        : null,
+                      error: null,
+                    }),
                   }),
                 }),
               }),

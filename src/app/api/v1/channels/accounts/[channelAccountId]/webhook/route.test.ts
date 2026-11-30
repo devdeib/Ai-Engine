@@ -49,6 +49,7 @@ describe("POST /channels/accounts/:id/webhook", () => {
       channelAccountId: ACCOUNT_ID,
       rawBody: '{"providerMessageId":"m1","from":"a","to":"b","body":"hi"}',
       headers: expect.any(Headers),
+      webhookEnteredAt: expect.any(Number),
     });
   });
 

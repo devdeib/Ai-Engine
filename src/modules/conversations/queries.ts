@@ -363,14 +363,20 @@ export async function listRecentConversationMessages(
   organizationId: string,
   userId: string | null,
   conversationId: string,
-  limit = 20
+  limit = 20,
+  options?: { conversationAlreadyVerified?: boolean }
 ): Promise<Message[]> {
   if (userId !== null) {
     await requireOrgMembership(organizationId, userId);
   }
 
   const supabase = await createClient();
-  await assertConversationInOrg(supabase, conversationId, organizationId);
+  /* The AI turn already loaded this conversation with an organization filter.
+     The message query below still requires both organization_id and
+     conversation_id. Other callers keep the existence check. */
+  if (!options?.conversationAlreadyVerified) {
+    await assertConversationInOrg(supabase, conversationId, organizationId);
+  }
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const { data, error } = await (supabase.from("messages") as any)

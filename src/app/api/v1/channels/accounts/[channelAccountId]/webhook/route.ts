@@ -58,11 +58,13 @@ export async function POST(
     const { channelAccountId } = await context.params;
     validateParams({ channelAccountId }, paramsSchema);
 
+    const webhookEnteredAt = Date.now();
     const rawBody = await req.text();
     const result = await ingestChannelWebhook({
       channelAccountId,
       rawBody,
       headers: req.headers,
+      webhookEnteredAt,
     });
 
     return successResponse(result);

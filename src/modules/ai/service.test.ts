@@ -407,6 +407,7 @@ describe("processConversationMessage", () => {
       leadId: LEAD_1,
       type: "ai",
       content: "AI response generated",
+      leadAlreadyVerified: true,
     });
     expect(persistAiSalesAnalysis).toHaveBeenCalledTimes(1);
     expect(persistAiSalesRecommendation).toHaveBeenCalledTimes(1);
@@ -991,7 +992,8 @@ describe("processConversationMessage", () => {
         ORG_A,
         null,
         CONV_1,
-        expect.any(Number)
+        expect.any(Number),
+        { conversationAlreadyVerified: true }
       );
       expect(recordLeadActivity).toHaveBeenCalledWith(
         expect.objectContaining({
