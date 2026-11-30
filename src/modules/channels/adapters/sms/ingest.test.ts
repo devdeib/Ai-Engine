@@ -220,9 +220,11 @@ function installStore(store: Store) {
           select: vi.fn().mockReturnValue({
             eq: vi.fn().mockReturnValue({
               eq: vi.fn().mockReturnValue({
-                maybeSingle: vi.fn().mockResolvedValue({
-                  data: store.identities[0] ?? null,
-                  error: null,
+                eq: vi.fn().mockReturnValue({
+                  maybeSingle: vi.fn().mockResolvedValue({
+                    data: store.identities[0] ?? null,
+                    error: null,
+                  }),
                 }),
               }),
             }),
@@ -304,17 +306,20 @@ function installStore(store: Store) {
         return {
           select: vi.fn().mockReturnValue({
             eq: vi.fn().mockImplementation((_col: string, messageId: unknown) => ({
-              maybeSingle: vi.fn().mockImplementation(async () => {
-                const match = store.messages.find((row) => row.id === messageId);
-                return {
-                  data: match
-                    ? {
-                        id: match.id,
-                        conversation_id: match.conversation_id,
-                      }
-                    : null,
-                  error: null,
-                };
+              eq: vi.fn().mockReturnValue({
+                maybeSingle: vi.fn().mockImplementation(async () => {
+                  const match = store.messages.find((row) => row.id === messageId);
+                  return {
+                    data: match
+                      ? {
+                          id: match.id,
+                          conversation_id: match.conversation_id,
+                          organization_id: match.organization_id,
+                        }
+                      : null,
+                    error: null,
+                  };
+                }),
               }),
             })),
           }),
@@ -326,19 +331,23 @@ function installStore(store: Store) {
             eq: vi.fn().mockReturnValue({
               eq: vi.fn().mockImplementation((_col: string, providerMessageId: unknown) => ({
                 eq: vi.fn().mockReturnValue({
-                  maybeSingle: vi.fn().mockImplementation(async () => {
-                    const match = store.refs.find(
-                      (row) => row.provider_message_id === providerMessageId
-                    );
-                    return {
-                      data: match
-                        ? {
-                            message_id: match.message_id,
-                            channel_identity_id: match.channel_identity_id,
-                          }
-                        : null,
-                      error: null,
-                    };
+                  eq: vi.fn().mockReturnValue({
+                    maybeSingle: vi.fn().mockImplementation(async () => {
+                      const match = store.refs.find(
+                        (row) => row.provider_message_id === providerMessageId
+                      );
+                      return {
+                        data: match
+                          ? {
+                              message_id: match.message_id,
+                              channel_identity_id: match.channel_identity_id,
+                              organization_id: match.organization_id,
+                              messages: match.embedded_message,
+                            }
+                          : null,
+                        error: null,
+                      };
+                    }),
                   }),
                 }),
               })),

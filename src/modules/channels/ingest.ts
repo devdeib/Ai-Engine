@@ -8,7 +8,13 @@ import { runWithSupabaseClientOverride } from "@/lib/supabase/client-override";
 import { createClient } from "@/lib/supabase/server";
 import { AuthenticationError } from "@/lib/errors";
 import { logger } from "@/lib/logger";
-import { startLatencyTrace, recordStage, finalizeLatencyTrace } from "@/lib/latency-trace";
+import {
+  startLatencyTrace,
+  recordStage,
+  recordIngestPhases,
+  finalizeLatencyTrace,
+  type IngestPhaseTimings,
+} from "@/lib/latency-trace";
 import { enqueueAiExecutionJob } from "@/modules/ai/jobs/enqueue";
 import { scheduleAiJobProcessing } from "@/modules/ai/jobs/schedule";
 import { processDueAiJobs } from "@/modules/ai/jobs/worker";
@@ -49,10 +55,24 @@ export async function ingestChannelWebhook(input: {
   channelAccountId: string;
   rawBody: string;
   headers: ChannelWebhookHeaders;
+  webhookEnteredAt?: number;
 }): Promise<IngestChannelWebhookResult> {
+  const webhookEnteredAt = input.webhookEnteredAt ?? Date.now();
+  const ingestStarted = Date.now();
+  let accountMs = 0;
+  let verifyMs = 0;
+  let findRefMs = 0;
+  let identityMs = 0;
+  let senderNameMs = 0;
+  let openConversationMs = 0;
+  let persistInboundMs = 0;
+  let aiJobCreateMs = 0;
+
   const admin = createAdminClient();
   return runWithSupabaseClientOverride(admin, async () => {
+    const accountStarted = Date.now();
     const account = await loadActiveChannelAccount(input.channelAccountId);
+    accountMs = Date.now() - accountStarted;
     let adapter;
     try {
       adapter = getInboundAdapter(account.channel);
@@ -62,12 +82,14 @@ export async function ingestChannelWebhook(input: {
       }
       throw error;
     }
+    const verifyStarted = Date.now();
     const parsed = await adapter.verifyAndParse({
       channelAccountId: input.channelAccountId,
       account,
       rawBody: input.rawBody,
       headers: input.headers,
     });
+    verifyMs = Date.now() - verifyStarted;
 
     if (parsed.status === "ignored") {
       return { accepted: true };
@@ -80,21 +102,44 @@ export async function ingestChannelWebhook(input: {
     }
 
     const supabase = await createClient();
+    const refStarted = Date.now();
     const existing = await findInboundRef(
       supabase,
       account.id,
+      account.organization_id,
       parsed.event.providerMessageId
     );
+    findRefMs = Date.now() - refStarted;
+
+    const phases = (duplicate: boolean): IngestPhaseTimings => ({
+      accountMs,
+      verifyMs,
+      findRefMs,
+      identityMs,
+      senderNameMs,
+      openConversationMs,
+      persistInboundMs,
+      aiJobCreateMs,
+      ingestWallMs: Date.now() - ingestStarted,
+      duplicate,
+    });
+
     if (existing) {
+      const jobStarted = Date.now();
       await enqueueChannelIngressJob({
         organizationId: account.organization_id,
         conversationId: existing.conversationId,
         inboundMessageId: existing.messageId,
         channelIdentityId: existing.channelIdentityId,
+        channel: account.channel,
+        webhookEnteredAt,
       });
+      aiJobCreateMs = Date.now() - jobStarted;
+      recordIngestPhases(existing.messageId, phases(true));
       return { accepted: true };
     }
 
+    const identityStarted = Date.now();
     const identity = await upsertChannelIdentity({
       organizationId: account.organization_id,
       channelAccountId: account.id,
@@ -102,15 +147,38 @@ export async function ingestChannelWebhook(input: {
       senderFirstName: parsed.event.senderFirstName,
       senderLastName: parsed.event.senderLastName,
     });
+    identityMs = Date.now() - identityStarted;
 
-    const conversation = await openExternalConversation({
-      organizationId: account.organization_id,
-      leadId: identity.leadId,
-      channel: account.channel,
-      channelAccountId: account.id,
-      channelIdentityId: identity.id,
-    });
+    /* The stub-lead rename does not change the lead id the conversation
+       needs. Run it beside the conversation lookup. Both finish before the
+       inbound message is persisted, so the worker still sees the new name. */
+    const [conversation] = await Promise.all([
+      (async () => {
+        const started = Date.now();
+        const row = await openExternalConversation({
+          organizationId: account.organization_id,
+          leadId: identity.leadId,
+          channel: account.channel,
+          channelAccountId: account.id,
+          channelIdentityId: identity.id,
+        });
+        openConversationMs = Date.now() - started;
+        return row;
+      })(),
+      (async () => {
+        if (!identity.senderNameApplicable) return;
+        const started = Date.now();
+        await applySenderNameToStubLead({
+          organizationId: account.organization_id,
+          leadId: identity.leadId,
+          senderFirstName: parsed.event.senderFirstName,
+          senderLastName: parsed.event.senderLastName,
+        });
+        senderNameMs = Date.now() - started;
+      })(),
+    ]);
 
+    const persistStarted = Date.now();
     const persisted = await persistChannelInbound({
       organizationId: account.organization_id,
       conversationId: conversation.id,
@@ -119,21 +187,19 @@ export async function ingestChannelWebhook(input: {
       providerMessageId: parsed.event.providerMessageId,
       body: parsed.event.body,
     });
+    persistInboundMs = Date.now() - persistStarted;
 
-    startLatencyTrace({
-      inboundMessageId: persisted.messageId,
-      organizationId: account.organization_id,
-      conversationId: persisted.conversationId,
-      channel: account.channel,
-    });
-    recordStage(persisted.messageId, "inbound_persisted");
-
+    const jobStarted = Date.now();
     await enqueueChannelIngressJob({
       organizationId: account.organization_id,
       conversationId: persisted.conversationId,
       inboundMessageId: persisted.messageId,
       channelIdentityId: persisted.channelIdentityId,
+      channel: account.channel,
+      webhookEnteredAt,
     });
+    aiJobCreateMs = Date.now() - jobStarted;
+    recordIngestPhases(persisted.messageId, phases(false));
 
     return { accepted: true };
   });
@@ -165,7 +231,16 @@ async function enqueueChannelIngressJob(input: {
   conversationId: string;
   inboundMessageId: string;
   channelIdentityId: string;
+  channel: string;
+  webhookEnteredAt: number;
 }): Promise<void> {
+  startLatencyTrace({
+    inboundMessageId: input.inboundMessageId,
+    organizationId: input.organizationId,
+    conversationId: input.conversationId,
+    channel: input.channel,
+    webhookEnteredAt: input.webhookEnteredAt,
+  });
   await enqueueAiExecutionJob({
     organizationId: input.organizationId,
     userId: null,
@@ -192,7 +267,7 @@ async function enqueueChannelIngressJob(input: {
     });
     recordStage(input.inboundMessageId, "delivery_safety_drain_done");
     finalizeLatencyTrace(input.inboundMessageId);
-  });
+  }, { traceId: input.inboundMessageId });
 }
 
 type QueryClient = Awaited<ReturnType<typeof createClient>>;
@@ -214,9 +289,97 @@ async function loadActiveChannelAccount(
   return account;
 }
 
+const INBOUND_REF_SELECT = [
+  "message_id",
+  "channel_identity_id",
+  "organization_id",
+  "messages!channel_message_refs_message_org_fk(id,conversation_id,organization_id)",
+].join(",");
+
+function isEmbedRelationshipError(
+  error: { code?: string; message?: string } | null
+): boolean {
+  if (!error) return false;
+  if (error.code === "PGRST200" || error.code === "PGRST201") return true;
+  return /could not find a relationship|more than one relationship/i.test(
+    error.message ?? ""
+  );
+}
+
+function asEmbedList<T>(value: T | T[] | null | undefined): T[] {
+  if (value == null) return [];
+  return Array.isArray(value) ? value : [value];
+}
+
 async function findInboundRef(
   supabase: QueryClient,
   channelAccountId: string,
+  organizationId: string,
+  providerMessageId: string
+): Promise<{
+  messageId: string;
+  conversationId: string;
+  channelIdentityId: string;
+} | null> {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const embedded = await (supabase.from("channel_message_refs") as any)
+    .select(INBOUND_REF_SELECT)
+    .eq("channel_account_id", channelAccountId)
+    .eq("provider_message_id", providerMessageId)
+    .eq("direction", "inbound")
+    .eq("organization_id", organizationId)
+    .maybeSingle();
+
+  if (embedded.error && isEmbedRelationshipError(embedded.error)) {
+    return loadInboundRefSeparately(
+      supabase,
+      channelAccountId,
+      organizationId,
+      providerMessageId
+    );
+  }
+
+  if (embedded.error || !embedded.data?.message_id || !embedded.data?.channel_identity_id) {
+    return null;
+  }
+  if (
+    typeof embedded.data.organization_id === "string" &&
+    embedded.data.organization_id !== organizationId
+  ) {
+    return null;
+  }
+
+  const embeddedMessage = asEmbedList<{
+    id?: unknown;
+    conversation_id?: unknown;
+    organization_id?: unknown;
+  }>(embedded.data.messages).find(
+    (row) =>
+      row.id === embedded.data.message_id &&
+      typeof row.conversation_id === "string" &&
+      (typeof row.organization_id !== "string" ||
+        row.organization_id === organizationId)
+  );
+  if (embeddedMessage && typeof embeddedMessage.conversation_id === "string") {
+    return {
+      messageId: embedded.data.message_id as string,
+      conversationId: embeddedMessage.conversation_id,
+      channelIdentityId: embedded.data.channel_identity_id as string,
+    };
+  }
+
+  return loadMessageForInboundRef(
+    supabase,
+    organizationId,
+    embedded.data.message_id as string,
+    embedded.data.channel_identity_id as string
+  );
+}
+
+async function loadInboundRefSeparately(
+  supabase: QueryClient,
+  channelAccountId: string,
+  organizationId: string,
   providerMessageId: string
 ): Promise<{
   messageId: string;
@@ -225,30 +388,60 @@ async function findInboundRef(
 } | null> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const { data, error } = await (supabase.from("channel_message_refs") as any)
-    .select("message_id, channel_identity_id")
+    .select("message_id, channel_identity_id, organization_id")
     .eq("channel_account_id", channelAccountId)
     .eq("provider_message_id", providerMessageId)
     .eq("direction", "inbound")
+    .eq("organization_id", organizationId)
     .maybeSingle();
 
   if (error || !data?.message_id || !data.channel_identity_id) {
     return null;
   }
+  if (
+    typeof data.organization_id === "string" &&
+    data.organization_id !== organizationId
+  ) {
+    return null;
+  }
+  return loadMessageForInboundRef(
+    supabase,
+    organizationId,
+    data.message_id as string,
+    data.channel_identity_id as string
+  );
+}
 
+async function loadMessageForInboundRef(
+  supabase: QueryClient,
+  organizationId: string,
+  messageId: string,
+  channelIdentityId: string
+): Promise<{
+  messageId: string;
+  conversationId: string;
+  channelIdentityId: string;
+} | null> {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const message = await (supabase.from("messages") as any)
-    .select("id, conversation_id")
-    .eq("id", data.message_id)
+    .select("id, conversation_id, organization_id")
+    .eq("id", messageId)
+    .eq("organization_id", organizationId)
     .maybeSingle();
 
-  if (message.error || !message.data?.conversation_id) {
+  if (
+    message.error ||
+    !message.data?.conversation_id ||
+    (typeof message.data.organization_id === "string" &&
+      message.data.organization_id !== organizationId)
+  ) {
     return null;
   }
 
   return {
-    messageId: data.message_id as string,
+    messageId,
     conversationId: message.data.conversation_id as string,
-    channelIdentityId: data.channel_identity_id as string,
+    channelIdentityId,
   };
 }
 
@@ -258,25 +451,26 @@ async function upsertChannelIdentity(input: {
   externalAddress: string;
   senderFirstName?: string;
   senderLastName?: string;
-}): Promise<{ id: string; leadId: string }> {
+}): Promise<{ id: string; leadId: string; senderNameApplicable: boolean }> {
   const supabase = await createClient();
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const existing = await (supabase.from("channel_identities") as any)
     .select("*")
     .eq("channel_account_id", input.channelAccountId)
     .eq("external_address", input.externalAddress)
+    .eq("organization_id", input.organizationId)
     .maybeSingle();
 
   if (existing.data) {
     const row = existing.data as ChannelIdentity;
+    if (
+      typeof row.organization_id === "string" &&
+      row.organization_id !== input.organizationId
+    ) {
+      throw new AuthenticationError();
+    }
     if (row.lead_id) {
-      await applySenderNameToStubLead({
-        organizationId: input.organizationId,
-        leadId: row.lead_id,
-        senderFirstName: input.senderFirstName,
-        senderLastName: input.senderLastName,
-      });
-      return { id: row.id, leadId: row.lead_id };
+      return { id: row.id, leadId: row.lead_id, senderNameApplicable: true };
     }
     const lead = await createStubLead(input.organizationId, {
       firstName: input.senderFirstName,
@@ -292,7 +486,7 @@ async function upsertChannelIdentity(input: {
     if (updated.error || !updated.data) {
       throw new Error("Failed to attach stub lead to channel identity");
     }
-    return { id: row.id, leadId: lead.id };
+    return { id: row.id, leadId: lead.id, senderNameApplicable: false };
   }
 
   const lead = await createStubLead(input.organizationId, {
@@ -321,7 +515,7 @@ async function upsertChannelIdentity(input: {
     if (!row?.lead_id) {
       throw new Error("Failed to load channel identity");
     }
-    return { id: row.id, leadId: row.lead_id };
+    return { id: row.id, leadId: row.lead_id, senderNameApplicable: false };
   }
 
   if (inserted.error || !inserted.data) {
@@ -332,7 +526,7 @@ async function upsertChannelIdentity(input: {
   if (!created.lead_id) {
     throw new Error("Failed to create channel identity");
   }
-  return { id: created.id, leadId: created.lead_id };
+  return { id: created.id, leadId: created.lead_id, senderNameApplicable: false };
 }
 
 async function applySenderNameToStubLead(input: {

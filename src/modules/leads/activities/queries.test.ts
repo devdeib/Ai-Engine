@@ -688,6 +688,48 @@ describe("recordLeadActivity — membership and tenant isolation", () => {
     expect(createClient).not.toHaveBeenCalled();
   });
 
+  it("skips the lead lookup when this request already verified the lead and still stamps the organization", async () => {
+    vi.mocked(requireOrgMembership).mockResolvedValue({} as never);
+    const row = makeActivityRow({ type: "ai" });
+    let captured: Record<string, unknown> = {};
+    const from = vi.fn().mockImplementation((table: string) => {
+      if (table === "leads") {
+        throw new Error("lead lookup should be skipped");
+      }
+      if (table === "lead_activities") {
+        return {
+          insert: vi.fn().mockImplementation((payload: Record<string, unknown>) => {
+            captured = payload;
+            return {
+              select: vi.fn().mockReturnValue({
+                single: vi.fn().mockResolvedValue({ data: row, error: null }),
+              }),
+            };
+          }),
+        };
+      }
+      return {};
+    });
+    vi.mocked(createClient).mockResolvedValue({ from } as never);
+
+    await recordLeadActivity({
+      organizationId: ORG_A,
+      userId: USER_1,
+      leadId: LEAD_1,
+      type: "ai",
+      content: "AI response generated",
+      leadAlreadyVerified: true,
+    });
+    expect(from).not.toHaveBeenCalledWith("leads");
+    expect(captured).toEqual(
+      expect.objectContaining({
+        organization_id: ORG_A,
+        lead_id: LEAD_1,
+        user_id: USER_1,
+      })
+    );
+  });
+
   it("throws NotFoundError for a cross-org lead", async () => {
     vi.mocked(requireOrgMembership).mockResolvedValue({} as never);
     mockForCreate({ leadRow: null });

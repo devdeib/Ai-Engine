@@ -658,6 +658,34 @@ describe("listRecentConversationMessages", () => {
     expect(result.map((row) => row.id)).toEqual(["o", "n"]);
   });
 
+  it("skips the conversation reload when the caller already verified it and still scopes messages", async () => {
+    const limit = vi.fn().mockResolvedValue({ data: [], error: null });
+    const orderId = vi.fn().mockReturnValue({ limit });
+    const orderCreated = vi.fn().mockReturnValue({ order: orderId });
+    const eqConv = vi.fn().mockReturnValue({ order: orderCreated });
+    const eqOrg = vi.fn().mockReturnValue({ eq: eqConv });
+    const from = vi.fn().mockImplementation((table: string) => {
+      if (table === "conversations") {
+        throw new Error("conversation reload should be skipped");
+      }
+      if (table === "messages") {
+        return { select: vi.fn().mockReturnValue({ eq: eqOrg }) };
+      }
+      return {};
+    });
+    vi.mocked(createClient).mockResolvedValue({ from } as never);
+
+    await expect(
+      listRecentConversationMessages(ORG_A, USER_1, CONV_1, 5, {
+        conversationAlreadyVerified: true,
+      })
+    ).resolves.toEqual([]);
+    expect(from).not.toHaveBeenCalledWith("conversations");
+    expect(eqOrg).toHaveBeenCalledWith("organization_id", ORG_A);
+    expect(eqConv).toHaveBeenCalledWith("conversation_id", CONV_1);
+    expect(requireOrgMembership).toHaveBeenCalledWith(ORG_A, USER_1);
+  });
+
   it("orders by created_at DESC then id DESC and applies limit", async () => {
     const { orderCreated, orderId, limit } = mockListRecentMessages();
     await listRecentConversationMessages(ORG_A, USER_1, CONV_1, 12);

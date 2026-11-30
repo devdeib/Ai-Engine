@@ -31,6 +31,11 @@ export interface RecordLeadActivityParams {
   leadId: string;
   type: LeadActivityType;
   content: string;
+  /**
+   * Set only when this request already proved the lead belongs to
+   * organizationId. The insert still stamps that organization_id.
+   */
+  leadAlreadyVerified?: boolean;
 }
 
 export interface ActivitiesPagination {
@@ -149,7 +154,9 @@ export async function recordLeadActivity(
   }
 
   const supabase = await createClient();
-  await assertLeadInOrg(supabase, leadId, organizationId);
+  if (!params.leadAlreadyVerified) {
+    await assertLeadInOrg(supabase, leadId, organizationId);
+  }
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const { data, error } = await (supabase.from("lead_activities") as any)
