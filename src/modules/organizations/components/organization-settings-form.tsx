@@ -12,12 +12,17 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { cn } from "@/lib/utils";
-import type { MemberRole } from "@/lib/db/types";
+import type { MemberRole, Organization } from "@/lib/db/types";
+import {
+  SIGNUP_INDUSTRIES,
+  SIGNUP_INDUSTRY_LABELS,
+} from "@/modules/auth/signup-schema";
 import {
   CONSTRAINTS_MAX,
   OFFERING_SUMMARY_MAX,
   QUALIFICATION_CRITERIA_MAX,
   SERVICE_AREA_MAX,
+  TARGET_CUSTOMERS_MAX,
   TYPICAL_NEXT_STEP_MAX,
   emptyOrganizationSalesProfile,
   type OrganizationSalesProfilePublic,
@@ -30,26 +35,47 @@ const textareaClass = cn(
   "disabled:cursor-not-allowed disabled:opacity-50 resize-y"
 );
 
+const selectClass = cn(
+  "flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1",
+  "text-sm shadow-sm transition-colors focus-visible:outline-none",
+  "focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+);
+
 interface FormFields {
   name: string;
+  industry: string;
+  country: string;
+  city: string;
+  website: string;
+  description: string;
   offering_summary: string;
   service_area: string;
   qualification_criteria: string;
   constraints: string;
   typical_next_step: string;
+  target_customers: string;
 }
 
-function profileToFields(
-  name: string,
+function toFields(
+  org: Pick<
+    Organization,
+    "name" | "industry" | "country" | "city" | "website" | "description"
+  >,
   profile: OrganizationSalesProfilePublic
 ): FormFields {
   return {
-    name,
+    name: org.name,
+    industry: org.industry ?? "",
+    country: org.country ?? "",
+    city: org.city ?? "",
+    website: org.website ?? "",
+    description: org.description ?? "",
     offering_summary: profile.offering_summary ?? "",
     service_area: profile.service_area ?? "",
     qualification_criteria: profile.qualification_criteria ?? "",
     constraints: profile.constraints ?? "",
     typical_next_step: profile.typical_next_step ?? "",
+    target_customers: profile.target_customers ?? "",
   };
 }
 
@@ -65,17 +91,20 @@ function FieldError({ errors }: { errors?: string[] }) {
 export interface OrganizationSettingsFormProps {
   organizationId: string;
   role: MemberRole;
-  initialName: string;
+  initialOrganization: Pick<
+    Organization,
+    "name" | "industry" | "country" | "city" | "website" | "description"
+  >;
 }
 
 export function OrganizationSettingsForm({
   organizationId,
   role,
-  initialName,
+  initialOrganization,
 }: OrganizationSettingsFormProps) {
   const canMutate = role === "owner" || role === "admin";
   const [fields, setFields] = useState<FormFields>(() =>
-    profileToFields(initialName, emptyOrganizationSalesProfile())
+    toFields(initialOrganization, emptyOrganizationSalesProfile())
   );
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
@@ -96,13 +125,13 @@ export function OrganizationSettingsForm({
         throw new Error("Failed to load sales profile");
       }
       const json = (await res.json()) as { data: OrganizationSalesProfilePublic };
-      setFields(profileToFields(initialName, json.data));
+      setFields(toFields(initialOrganization, json.data));
     } catch {
       setLoadError("Unable to load the sales profile. Please try again.");
     } finally {
       setIsLoading(false);
     }
-  }, [organizationId, initialName]);
+  }, [organizationId, initialOrganization]);
 
   useEffect(() => {
     void loadProfile();
@@ -129,7 +158,14 @@ export function OrganizationSettingsForm({
           method: "PATCH",
           credentials: "same-origin",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ name: fields.name.trim() }),
+          body: JSON.stringify({
+            name: fields.name.trim(),
+            industry: fields.industry.trim() || null,
+            country: fields.country.trim() || null,
+            city: fields.city.trim() || null,
+            website: fields.website.trim() || null,
+            description: fields.description.trim() || null,
+          }),
         }
       );
       if (!nameRes.ok) {
@@ -139,7 +175,7 @@ export function OrganizationSettingsForm({
         if (body?.error?.details) {
           setFieldErrors(body.error.details);
         }
-        throw new Error(body?.error?.message ?? "Failed to save company name");
+        throw new Error(body?.error?.message ?? "Failed to save company profile");
       }
 
       const profileRes = await fetch(
@@ -154,6 +190,7 @@ export function OrganizationSettingsForm({
             qualification_criteria: fields.qualification_criteria,
             constraints: fields.constraints,
             typical_next_step: fields.typical_next_step,
+            target_customers: fields.target_customers,
           }),
         }
       );
@@ -182,8 +219,8 @@ export function OrganizationSettingsForm({
       <CardHeader>
         <CardTitle className="text-base">Company and sales profile</CardTitle>
         <CardDescription>
-          Facts the AI may use when talking to customers. Leave a field empty
-          if the AI must not invent that information.
+          Company identity for this workspace, plus sales facts the AI may use.
+          Leave a sales field empty if the AI must not invent that information.
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -225,6 +262,91 @@ export function OrganizationSettingsForm({
             </div>
 
             <div className="space-y-1.5">
+              <Label htmlFor="industry">Industry</Label>
+              <select
+                id="industry"
+                name="industry"
+                className={selectClass}
+                value={fields.industry}
+                onChange={(event) => updateField("industry", event.target.value)}
+                disabled={!canMutate || isSaving}
+              >
+                <option value="">Select industry</option>
+                {SIGNUP_INDUSTRIES.map((industry) => (
+                  <option key={industry} value={industry}>
+                    {SIGNUP_INDUSTRY_LABELS[industry]}
+                  </option>
+                ))}
+                {fields.industry &&
+                !(SIGNUP_INDUSTRIES as readonly string[]).includes(
+                  fields.industry
+                ) ? (
+                  <option value={fields.industry}>{fields.industry}</option>
+                ) : null}
+              </select>
+              <FieldError errors={fieldErrors.industry} />
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="country">Country</Label>
+                <Input
+                  id="country"
+                  name="country"
+                  value={fields.country}
+                  onChange={(event) => updateField("country", event.target.value)}
+                  disabled={!canMutate || isSaving}
+                  maxLength={100}
+                />
+                <FieldError errors={fieldErrors.country} />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="city">City</Label>
+                <Input
+                  id="city"
+                  name="city"
+                  value={fields.city}
+                  onChange={(event) => updateField("city", event.target.value)}
+                  disabled={!canMutate || isSaving}
+                  maxLength={100}
+                />
+                <FieldError errors={fieldErrors.city} />
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="website">Website</Label>
+              <Input
+                id="website"
+                name="website"
+                type="url"
+                value={fields.website}
+                onChange={(event) => updateField("website", event.target.value)}
+                disabled={!canMutate || isSaving}
+                maxLength={2048}
+                placeholder="https://example.com"
+              />
+              <FieldError errors={fieldErrors.website} />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="description">Business description</Label>
+              <textarea
+                id="description"
+                name="description"
+                className={textareaClass}
+                value={fields.description}
+                onChange={(event) =>
+                  updateField("description", event.target.value)
+                }
+                disabled={!canMutate || isSaving}
+                maxLength={2000}
+                rows={3}
+              />
+              <FieldError errors={fieldErrors.description} />
+            </div>
+
+            <div className="space-y-1.5">
               <Label htmlFor="offering-summary">What we sell</Label>
               <textarea
                 id="offering-summary"
@@ -239,6 +361,23 @@ export function OrganizationSettingsForm({
                 rows={3}
               />
               <FieldError errors={fieldErrors.offering_summary} />
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="target-customers">Target customers</Label>
+              <textarea
+                id="target-customers"
+                name="target_customers"
+                className={textareaClass}
+                value={fields.target_customers}
+                onChange={(event) =>
+                  updateField("target_customers", event.target.value)
+                }
+                disabled={!canMutate || isSaving}
+                maxLength={TARGET_CUSTOMERS_MAX}
+                rows={2}
+              />
+              <FieldError errors={fieldErrors.target_customers} />
             </div>
 
             <div className="space-y-1.5">

@@ -21,7 +21,7 @@ export default function SignUpPage() {
           Create your account
         </h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          Start your free trial today
+          Create your personal account and company workspace
         </p>
       </div>
       <SignUpForm />

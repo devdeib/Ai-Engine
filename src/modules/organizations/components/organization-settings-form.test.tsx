@@ -11,6 +11,16 @@ const emptyProfile = {
   qualification_criteria: null,
   constraints: null,
   typical_next_step: null,
+  target_customers: null,
+};
+
+const initialOrganization = {
+  name: "Jane's Organization",
+  industry: null as string | null,
+  country: null as string | null,
+  city: null as string | null,
+  website: null as string | null,
+  description: null as string | null,
 };
 
 function jsonResponse(data: unknown, status = 200) {
@@ -40,7 +50,7 @@ describe("OrganizationSettingsForm", () => {
       <OrganizationSettingsForm
         organizationId={ORG_A}
         role="owner"
-        initialName="Jane's Organization"
+        initialOrganization={initialOrganization}
       />
     );
 
@@ -52,6 +62,8 @@ describe("OrganizationSettingsForm", () => {
 
     await user.clear(screen.getByLabelText("Company name"));
     await user.type(screen.getByLabelText("Company name"), "Marina Homes");
+    await user.selectOptions(screen.getByLabelText("Industry"), "real_estate");
+    await user.type(screen.getByLabelText("Country"), "United Arab Emirates");
     await user.type(screen.getByLabelText("What we sell"), "Waterfront apartments");
     await user.type(
       screen.getByLabelText("Service area / locations"),
@@ -92,6 +104,11 @@ describe("OrganizationSettingsForm", () => {
     expect(nameCall).toBeDefined();
     expect(JSON.parse(String((nameCall?.[1] as RequestInit).body))).toEqual({
       name: "Marina Homes",
+      industry: "real_estate",
+      country: "United Arab Emirates",
+      city: null,
+      website: null,
+      description: null,
     });
     expect(profileCall).toBeDefined();
     expect(JSON.parse(String((profileCall?.[1] as RequestInit).body))).toEqual({
@@ -100,6 +117,7 @@ describe("OrganizationSettingsForm", () => {
       qualification_criteria: "",
       constraints: "",
       typical_next_step: "",
+      target_customers: "",
     });
   });
 
@@ -112,7 +130,10 @@ describe("OrganizationSettingsForm", () => {
       <OrganizationSettingsForm
         organizationId={ORG_A}
         role="agent"
-        initialName="Acme Realty"
+        initialOrganization={{
+          ...initialOrganization,
+          name: "Acme Realty",
+        }}
       />
     );
 
@@ -134,7 +155,10 @@ describe("OrganizationSettingsForm", () => {
       <OrganizationSettingsForm
         organizationId={ORG_A}
         role="admin"
-        initialName="Acme"
+        initialOrganization={{
+          ...initialOrganization,
+          name: "Acme",
+        }}
       />
     );
     await screen.findByLabelText("Company name");

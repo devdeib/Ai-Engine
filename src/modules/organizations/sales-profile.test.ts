@@ -33,6 +33,7 @@ const profileRow = {
   qualification_criteria: "Ask budget and timeline",
   constraints: "Never invent prices",
   typical_next_step: "Arrange a viewing",
+  target_customers: "Investors",
 };
 
 function mockMaybeSingle(row: Record<string, unknown> | null) {
@@ -80,6 +81,7 @@ describe("getOrganizationSalesProfile", () => {
       qualification_criteria: null,
       constraints: null,
       typical_next_step: null,
+      target_customers: null,
     });
   });
 
@@ -152,6 +154,7 @@ describe("upsertOrganizationSalesProfile", () => {
       qualification_criteria: null,
       constraints: null,
       typical_next_step: null,
+      target_customers: null,
     });
     expect(result.offering_summary).toBe("Houses");
   });
@@ -192,6 +195,7 @@ describe("upsertOrganizationSalesProfile", () => {
       qualification_criteria: "Ask budget and timeline",
       constraints: "Never invent prices",
       typical_next_step: "Arrange a viewing",
+      target_customers: "Investors",
     });
     expect(eqUpdate).toHaveBeenCalledWith("organization_id", ORG_A);
     expect(result.service_area).toBe("Palm Jumeirah");

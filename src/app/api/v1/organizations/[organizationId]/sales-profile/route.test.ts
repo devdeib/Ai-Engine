@@ -49,6 +49,7 @@ const emptyProfile = {
   qualification_criteria: null,
   constraints: null,
   typical_next_step: null,
+  target_customers: null,
 };
 
 function makeGet(orgId = ORG_A) {

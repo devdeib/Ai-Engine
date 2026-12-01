@@ -72,6 +72,7 @@ describe("emptyOrganizationSalesProfile", () => {
       qualification_criteria: null,
       constraints: null,
       typical_next_step: null,
+      target_customers: null,
     });
   });
 });

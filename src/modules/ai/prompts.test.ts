@@ -21,6 +21,7 @@ const context: AiContext = {
       qualificationCriteria: "Ask budget and timeline",
       constraints: "Never invent prices",
       typicalNextStep: "Arrange a viewing",
+      targetCustomers: "Investors",
     },
   },
   lead: {
