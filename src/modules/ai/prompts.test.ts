@@ -158,6 +158,7 @@ describe("sales agent prompt", () => {
     expect(trusted).toContain("TRUSTED_COMPANY_PROFILE:");
     expect(trusted).toContain("Waterfront apartments");
     expect(trusted).toContain("Acme Realty");
+    expect(trusted).toContain('"targetCustomers":"Investors"');
     expect(trusted).not.toContain("What is the price?");
     expect(trusted).not.toContain("Ahmed");
     expect(rest).toContain("What is the price?");

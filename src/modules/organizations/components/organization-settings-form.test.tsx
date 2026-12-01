@@ -177,5 +177,178 @@ describe("OrganizationSettingsForm", () => {
     await user.click(screen.getByRole("button", { name: "Save" }));
 
     expect(await screen.findByText("Name is too long")).toBeInTheDocument();
+    expect(
+      await screen.findByText("Validation failed")
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("reports when company details could not be saved", async () => {
+    const user = userEvent.setup();
+    vi.mocked(fetch).mockResolvedValueOnce(
+      jsonResponse({ data: emptyProfile }) as Response
+    );
+
+    render(
+      <OrganizationSettingsForm
+        organizationId={ORG_A}
+        role="owner"
+        initialOrganization={initialOrganization}
+      />
+    );
+    await screen.findByLabelText("Company name");
+
+    vi.mocked(fetch).mockResolvedValueOnce({
+      ok: false,
+      status: 500,
+      json: async () => ({
+        error: { message: "Organization update failed" },
+      }),
+    } as Response);
+
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(
+      await screen.findByText("Organization update failed")
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+
+    const patchCalls = vi.mocked(fetch).mock.calls.filter(
+      ([, init]) => (init as RequestInit | undefined)?.method === "PATCH"
+    );
+    expect(patchCalls).toHaveLength(1);
+    expect(String(patchCalls[0]?.[0])).toMatch(
+      new RegExp(`/organizations/${ORG_A}$`)
+    );
+  });
+
+  it("reports partial save when company details succeed but sales profile fails", async () => {
+    const user = userEvent.setup();
+    vi.mocked(fetch).mockResolvedValueOnce(
+      jsonResponse({ data: emptyProfile }) as Response
+    );
+
+    render(
+      <OrganizationSettingsForm
+        organizationId={ORG_A}
+        role="owner"
+        initialOrganization={initialOrganization}
+      />
+    );
+
+    await user.clear(await screen.findByLabelText("Company name"));
+    await user.type(screen.getByLabelText("Company name"), "Marina Homes");
+    await user.type(
+      screen.getByLabelText("What we sell"),
+      "Waterfront apartments"
+    );
+    await user.type(screen.getByLabelText("Target customers"), "Investors");
+
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(
+        jsonResponse({ data: { name: "Marina Homes" } }) as Response
+      )
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 500,
+        json: async () => ({
+          error: { message: "Sales profile update failed" },
+        }),
+      } as Response);
+
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(
+      await screen.findByText(
+        "Company details were saved, but sales profile changes were not. You can retry without re-entering company details."
+      )
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("What we sell")).toHaveValue(
+      "Waterfront apartments"
+    );
+    expect(screen.getByLabelText("Target customers")).toHaveValue("Investors");
+    expect(screen.getByLabelText("Company name")).toHaveValue("Marina Homes");
+  });
+
+  it("retries after a partial failure without losing entered sales values", async () => {
+    const user = userEvent.setup();
+    vi.mocked(fetch).mockResolvedValueOnce(
+      jsonResponse({ data: emptyProfile }) as Response
+    );
+
+    render(
+      <OrganizationSettingsForm
+        organizationId={ORG_A}
+        role="owner"
+        initialOrganization={initialOrganization}
+      />
+    );
+
+    await user.clear(await screen.findByLabelText("Company name"));
+    await user.type(screen.getByLabelText("Company name"), "Marina Homes");
+    await user.type(
+      screen.getByLabelText("What we sell"),
+      "Waterfront apartments"
+    );
+
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(
+        jsonResponse({ data: { name: "Marina Homes" } }) as Response
+      )
+      .mockResolvedValueOnce({
+        ok: false,
+        status: 500,
+        json: async () => ({
+          error: { message: "Sales profile update failed" },
+        }),
+      } as Response);
+
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText(
+      "Company details were saved, but sales profile changes were not. You can retry without re-entering company details."
+    );
+
+    expect(screen.getByLabelText("What we sell")).toHaveValue(
+      "Waterfront apartments"
+    );
+
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(
+        jsonResponse({ data: { name: "Marina Homes" } }) as Response
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          data: {
+            ...emptyProfile,
+            offering_summary: "Waterfront apartments",
+          },
+        }) as Response
+      );
+
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("status")).toHaveTextContent(
+        "Company profile saved."
+      );
+    });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("What we sell")).toHaveValue(
+      "Waterfront apartments"
+    );
+
+    const profilePatches = vi
+      .mocked(fetch)
+      .mock.calls.filter(
+        ([url, init]) =>
+          String(url).includes("/sales-profile") &&
+          (init as RequestInit | undefined)?.method === "PATCH"
+      );
+    expect(profilePatches).toHaveLength(2);
+    expect(
+      JSON.parse(String((profilePatches[1]?.[1] as RequestInit).body))
+        .offering_summary
+    ).toBe("Waterfront apartments");
   });
 });

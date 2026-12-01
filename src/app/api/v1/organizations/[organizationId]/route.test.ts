@@ -124,9 +124,17 @@ describe("PATCH organization name", () => {
       description: "Residential brokerage",
     };
     vi.mocked(updateOrganization).mockResolvedValue({
-      ...org,
-      ...payload,
-      role: "admin",
+      id: org.id,
+      name: org.name,
+      slug: org.slug,
+      industry: payload.industry,
+      country: payload.country,
+      city: payload.city,
+      website: payload.website,
+      description: payload.description,
+      created_at: org.created_at,
+      updated_at: org.updated_at,
+      deleted_at: org.deleted_at,
     });
     const res = await PATCH(makePatch(payload), {
       params: Promise.resolve({ organizationId: ORG_A }),

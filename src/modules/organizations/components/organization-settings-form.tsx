@@ -151,6 +151,8 @@ export function OrganizationSettingsForm({
     setSuccess(null);
     setFieldErrors({});
 
+    let companyDetailsSaved = false;
+
     try {
       const nameRes = await fetch(
         `/api/v1/organizations/${organizationId}`,
@@ -175,8 +177,13 @@ export function OrganizationSettingsForm({
         if (body?.error?.details) {
           setFieldErrors(body.error.details);
         }
-        throw new Error(body?.error?.message ?? "Failed to save company profile");
+        setSaveError(
+          body?.error?.message ?? "Company details could not be saved."
+        );
+        return;
       }
+
+      companyDetailsSaved = true;
 
       const profileRes = await fetch(
         `/api/v1/organizations/${organizationId}/sales-profile`,
@@ -201,14 +208,22 @@ export function OrganizationSettingsForm({
         if (body?.error?.details) {
           setFieldErrors(body.error.details);
         }
-        throw new Error(body?.error?.message ?? "Failed to save sales profile");
+        // Keep entered sales-profile values so the user can retry without retyping.
+        setSaveError(
+          "Company details were saved, but sales profile changes were not. You can retry without re-entering company details."
+        );
+        return;
       }
 
       setSuccess("Company profile saved.");
-    } catch (error) {
-      setSaveError(
-        error instanceof Error ? error.message : "Unable to save. Please try again."
-      );
+    } catch {
+      if (companyDetailsSaved) {
+        setSaveError(
+          "Company details were saved, but sales profile changes were not. You can retry without re-entering company details."
+        );
+      } else {
+        setSaveError("Company details could not be saved.");
+      }
     } finally {
       setIsSaving(false);
     }
