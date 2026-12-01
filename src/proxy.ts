@@ -14,6 +14,7 @@
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 import type { Database } from "@/lib/db/types";
+import { isEmailConfirmed } from "@/modules/auth/email-confirmation";
 
 const PROTECTED_PREFIX = "/dashboard";
 const AUTH_PATHS = ["/login", "/sign-up"];
@@ -50,6 +51,7 @@ export async function proxy(request: NextRequest) {
   } = await supabase.auth.getUser();
 
   const { pathname } = request.nextUrl;
+  const confirmed = isEmailConfirmed(user);
 
   // Redirect unauthenticated users trying to access protected routes.
   if (pathname.startsWith(PROTECTED_PREFIX) && !user) {
@@ -58,8 +60,13 @@ export async function proxy(request: NextRequest) {
     return NextResponse.redirect(loginUrl);
   }
 
-  // Redirect authenticated users away from auth pages.
-  if (AUTH_PATHS.some((p) => pathname === p) && user) {
+  // Unverified sessions must not enter the tenant dashboard.
+  if (pathname.startsWith(PROTECTED_PREFIX) && user && !confirmed) {
+    return NextResponse.redirect(new URL("/auth/check-email", request.url));
+  }
+
+  // Redirect authenticated, verified users away from auth pages.
+  if (AUTH_PATHS.some((p) => pathname === p) && user && confirmed) {
     return NextResponse.redirect(new URL("/dashboard", request.url));
   }
 

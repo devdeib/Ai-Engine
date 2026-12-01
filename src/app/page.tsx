@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
+import { isEmailConfirmed } from "@/modules/auth/email-confirmation";
 
 export default async function HomePage() {
   const supabase = await createClient();
@@ -7,9 +8,11 @@ export default async function HomePage() {
     data: { user },
   } = await supabase.auth.getUser();
 
-  if (user) {
+  if (user && isEmailConfirmed(user)) {
     redirect("/dashboard");
-  } else {
-    redirect("/login");
   }
+  if (user) {
+    redirect("/auth/check-email");
+  }
+  redirect("/login");
 }

@@ -1,11 +1,25 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
 vi.mock("next/navigation", () => ({
-  redirect: vi.fn(),
+  redirect: vi.fn(() => {
+    throw new Error("NEXT_REDIRECT");
+  }),
 }));
 
 vi.mock("@/lib/supabase/server", () => ({
   createClient: vi.fn(),
+}));
+
+vi.mock("@/lib/logger", () => ({
+  logger: { warn: vi.fn(), error: vi.fn(), info: vi.fn() },
+}));
+
+vi.mock("@/lib/env", () => ({
+  env: {
+    NEXT_PUBLIC_APP_URL: "https://ai-engine-ecru.vercel.app",
+    NEXT_PUBLIC_SUPABASE_URL: "https://test.supabase.co",
+    NEXT_PUBLIC_SUPABASE_ANON_KEY: "test-anon-key",
+  },
 }));
 
 import { createClient } from "@/lib/supabase/server";
@@ -50,22 +64,67 @@ describe("signUpAction", () => {
     expect(createClient).not.toHaveBeenCalled();
   });
 
-  it("creates an account when ALLOW_PUBLIC_SIGNUP=true", async () => {
+  it("redirects to the dashboard when Auth returns an immediate session", async () => {
     process.env.ALLOW_PUBLIC_SIGNUP = "true";
-    const signUp = vi.fn().mockResolvedValue({ error: null });
+    const signUp = vi.fn().mockResolvedValue({
+      data: {
+        user: { id: "user-1", identities: [{ id: "id-1" }] },
+        session: { access_token: "session-token" },
+      },
+      error: null,
+    });
     vi.mocked(createClient).mockResolvedValue({
       auth: { signUp },
     } as never);
 
-    const result = await signUpAction({}, form(validSignup));
-    expect(result).toBeUndefined();
-    expect(createClient).toHaveBeenCalledTimes(1);
+    await expect(signUpAction({}, form(validSignup))).rejects.toThrow(
+      "NEXT_REDIRECT"
+    );
     expect(signUp).toHaveBeenCalledWith({
       email: validSignup.email,
       password: validSignup.password,
-      options: { data: { full_name: validSignup.fullName } },
+      options: {
+        emailRedirectTo: "https://ai-engine-ecru.vercel.app/auth/confirm",
+        data: { full_name: validSignup.fullName },
+      },
     });
     expect(redirect).toHaveBeenCalledWith("/dashboard");
+  });
+
+  it("redirects to check-email when email confirmation is required", async () => {
+    process.env.ALLOW_PUBLIC_SIGNUP = "true";
+    const signUp = vi.fn().mockResolvedValue({
+      data: {
+        user: { id: "user-1", identities: [{ id: "id-1" }] },
+        session: null,
+      },
+      error: null,
+    });
+    vi.mocked(createClient).mockResolvedValue({
+      auth: { signUp },
+    } as never);
+
+    await expect(signUpAction({}, form(validSignup))).rejects.toThrow(
+      "NEXT_REDIRECT"
+    );
+    expect(redirect).toHaveBeenCalledWith("/auth/check-email");
+    expect(redirect).not.toHaveBeenCalledWith("/dashboard");
+  });
+
+  it("does not reveal an already-registered email address", async () => {
+    process.env.ALLOW_PUBLIC_SIGNUP = "true";
+    const signUp = vi.fn().mockResolvedValue({
+      data: { user: null, session: null },
+      error: { message: "User already registered" },
+    });
+    vi.mocked(createClient).mockResolvedValue({
+      auth: { signUp },
+    } as never);
+
+    await expect(signUpAction({}, form(validSignup))).rejects.toThrow(
+      "NEXT_REDIRECT"
+    );
+    expect(redirect).toHaveBeenCalledWith("/auth/check-email");
   });
 });
 
@@ -80,10 +139,12 @@ describe("signInAction", () => {
       auth: { signInWithPassword },
     } as never);
 
-    await signInAction(
-      {},
-      form({ email: "pilot@example.com", password: "long-enough-password" })
-    );
+    await expect(
+      signInAction(
+        {},
+        form({ email: "pilot@example.com", password: "long-enough-password" })
+      )
+    ).rejects.toThrow("NEXT_REDIRECT");
 
     expect(signInWithPassword).toHaveBeenCalledWith({
       email: "pilot@example.com",
@@ -107,5 +168,22 @@ describe("signInAction", () => {
 
     expect(result).toEqual({ error: "Invalid email or password" });
     expect(redirect).not.toHaveBeenCalled();
+  });
+
+  it("sends an unconfirmed account to check-email instead of the dashboard", async () => {
+    const signInWithPassword = vi.fn().mockResolvedValue({
+      error: { message: "Email not confirmed" },
+    });
+    vi.mocked(createClient).mockResolvedValue({
+      auth: { signInWithPassword },
+    } as never);
+
+    await expect(
+      signInAction(
+        {},
+        form({ email: "pilot@example.com", password: "long-enough-password" })
+      )
+    ).rejects.toThrow("NEXT_REDIRECT");
+    expect(redirect).toHaveBeenCalledWith("/auth/check-email");
   });
 });

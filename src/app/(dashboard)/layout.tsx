@@ -6,6 +6,7 @@ import {
   getUserOrganizations,
 } from "@/modules/auth/queries";
 import { DashboardShell } from "@/components/dashboard/dashboard-shell";
+import { isEmailConfirmed } from "@/modules/auth/email-confirmation";
 
 export default async function DashboardLayout({
   children,
@@ -19,6 +20,10 @@ export default async function DashboardLayout({
 
   if (!user) {
     redirect("/login");
+  }
+
+  if (!isEmailConfirmed(user)) {
+    redirect("/auth/check-email");
   }
 
   const [profile, organizations] = await Promise.all([
