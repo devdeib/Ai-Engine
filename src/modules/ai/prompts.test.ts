@@ -21,6 +21,7 @@ const context: AiContext = {
       qualificationCriteria: "Ask budget and timeline",
       constraints: "Never invent prices",
       typicalNextStep: "Arrange a viewing",
+      targetCustomers: "Investors",
     },
   },
   lead: {
@@ -157,6 +158,7 @@ describe("sales agent prompt", () => {
     expect(trusted).toContain("TRUSTED_COMPANY_PROFILE:");
     expect(trusted).toContain("Waterfront apartments");
     expect(trusted).toContain("Acme Realty");
+    expect(trusted).toContain('"targetCustomers":"Investors"');
     expect(trusted).not.toContain("What is the price?");
     expect(trusted).not.toContain("Ahmed");
     expect(rest).toContain("What is the price?");

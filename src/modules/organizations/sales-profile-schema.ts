@@ -12,6 +12,7 @@ export const SERVICE_AREA_MAX = 1000;
 export const QUALIFICATION_CRITERIA_MAX = 2000;
 export const CONSTRAINTS_MAX = 2000;
 export const TYPICAL_NEXT_STEP_MAX = 500;
+export const TARGET_CUSTOMERS_MAX = 1000;
 
 function optionalProfileText(max: number, label: string) {
   return z
@@ -38,6 +39,10 @@ export const updateOrganizationSalesProfileSchema = z.object({
     TYPICAL_NEXT_STEP_MAX,
     "Typical next step"
   ),
+  target_customers: optionalProfileText(
+    TARGET_CUSTOMERS_MAX,
+    "Target customers"
+  ),
 });
 
 export type UpdateOrganizationSalesProfileInput = z.infer<
@@ -50,6 +55,7 @@ export interface OrganizationSalesProfilePublic {
   qualification_criteria: string | null;
   constraints: string | null;
   typical_next_step: string | null;
+  target_customers: string | null;
 }
 
 export function emptyOrganizationSalesProfile(): OrganizationSalesProfilePublic {
@@ -59,5 +65,6 @@ export function emptyOrganizationSalesProfile(): OrganizationSalesProfilePublic 
     qualification_criteria: null,
     constraints: null,
     typical_next_step: null,
+    target_customers: null,
   };
 }

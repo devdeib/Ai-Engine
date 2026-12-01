@@ -18,16 +18,14 @@ import {
   isSignUpAlreadyRegisteredMessage,
   resolveSignUpOutcome,
 } from "@/modules/auth/signup-outcome";
+import {
+  signUpSchema,
+  toAuthSignupMetadata,
+} from "@/modules/auth/signup-schema";
 
 const signInSchema = z.object({
   email: z.string().email("Invalid email address"),
   password: z.string().min(6, "Password must be at least 6 characters"),
-});
-
-const signUpSchema = z.object({
-  email: z.string().email("Invalid email address"),
-  password: z.string().min(8, "Password must be at least 8 characters"),
-  fullName: z.string().min(2, "Full name must be at least 2 characters").max(100),
 });
 
 export interface AuthActionResult {
@@ -80,6 +78,14 @@ export async function signUpAction(
     email: formData.get("email"),
     password: formData.get("password"),
     fullName: formData.get("fullName"),
+    companyName: formData.get("companyName"),
+    industry: formData.get("industry"),
+    country: formData.get("country"),
+    city: formData.get("city") ?? "",
+    website: formData.get("website") ?? "",
+    businessDescription: formData.get("businessDescription") ?? "",
+    offeringSummary: formData.get("offeringSummary") ?? "",
+    targetCustomers: formData.get("targetCustomers") ?? "",
   };
 
   const parsed = signUpSchema.safeParse(raw);
@@ -93,9 +99,7 @@ export async function signUpAction(
     password: parsed.data.password,
     options: {
       emailRedirectTo: `${env.NEXT_PUBLIC_APP_URL}/auth/confirm`,
-      data: {
-        full_name: parsed.data.fullName,
-      },
+      data: toAuthSignupMetadata(parsed.data),
     },
   });
 

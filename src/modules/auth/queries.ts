@@ -76,6 +76,11 @@ export async function getUserOrganizations(): Promise<OrganizationWithRole[]> {
         id,
         name,
         slug,
+        industry,
+        country,
+        city,
+        website,
+        description,
         created_at,
         updated_at,
         deleted_at
@@ -94,6 +99,11 @@ export async function getUserOrganizations(): Promise<OrganizationWithRole[]> {
       id: string;
       name: string;
       slug: string;
+      industry: string | null;
+      country: string | null;
+      city: string | null;
+      website: string | null;
+      description: string | null;
       created_at: string;
       updated_at: string;
       deleted_at: string | null;

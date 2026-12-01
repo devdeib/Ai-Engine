@@ -19,7 +19,7 @@ import {
 } from "@/modules/organizations/sales-profile-schema";
 
 const PUBLIC_SELECT =
-  "offering_summary, service_area, qualification_criteria, constraints, typical_next_step";
+  "offering_summary, service_area, qualification_criteria, constraints, typical_next_step, target_customers";
 
 function toPublic(
   row: Pick<
@@ -29,6 +29,7 @@ function toPublic(
     | "qualification_criteria"
     | "constraints"
     | "typical_next_step"
+    | "target_customers"
   > | null
 ): OrganizationSalesProfilePublic {
   if (!row) {
@@ -40,6 +41,7 @@ function toPublic(
     qualification_criteria: row.qualification_criteria,
     constraints: row.constraints,
     typical_next_step: row.typical_next_step,
+    target_customers: row.target_customers,
   };
 }
 
@@ -108,6 +110,10 @@ export async function upsertOrganizationSalesProfile(
       patch.typical_next_step !== undefined
         ? patch.typical_next_step
         : (existing?.typical_next_step ?? null),
+    target_customers:
+      patch.target_customers !== undefined
+        ? patch.target_customers
+        : (existing?.target_customers ?? null),
   };
 
   const supabase = await createClient();

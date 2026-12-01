@@ -31,6 +31,8 @@
  *   20260831000001_organization_sales_profiles.sql
  *   20260909000001_telegram_channel.sql
  *   20260912000001_lead_qualification_facts.sql
+ *   20261129000001_organization_members_profile_fkey.sql
+ *   20261201000001_company_onboarding.sql
  *
  * Re-generate (or update manually) whenever the schema changes.
  */
@@ -157,6 +159,11 @@ export interface Database {
           id: string;
           name: string;
           slug: string;
+          industry: string | null;
+          country: string | null;
+          city: string | null;
+          website: string | null;
+          description: string | null;
           created_at: string;
           updated_at: string;
           deleted_at: string | null;
@@ -165,6 +172,11 @@ export interface Database {
           id?: string;
           name: string;
           slug: string;
+          industry?: string | null;
+          country?: string | null;
+          city?: string | null;
+          website?: string | null;
+          description?: string | null;
           created_at?: string;
           updated_at?: string;
           deleted_at?: string | null;
@@ -173,6 +185,11 @@ export interface Database {
           id?: string;
           name?: string;
           slug?: string;
+          industry?: string | null;
+          country?: string | null;
+          city?: string | null;
+          website?: string | null;
+          description?: string | null;
           created_at?: string;
           updated_at?: string;
           deleted_at?: string | null;
@@ -239,6 +256,7 @@ export interface Database {
           qualification_criteria: string | null;
           constraints: string | null;
           typical_next_step: string | null;
+          target_customers: string | null;
           created_at: string;
           updated_at: string;
         };
@@ -250,6 +268,7 @@ export interface Database {
           qualification_criteria?: string | null;
           constraints?: string | null;
           typical_next_step?: string | null;
+          target_customers?: string | null;
           created_at?: string;
           updated_at?: string;
         };
@@ -261,6 +280,7 @@ export interface Database {
           qualification_criteria?: string | null;
           constraints?: string | null;
           typical_next_step?: string | null;
+          target_customers?: string | null;
           created_at?: string;
           updated_at?: string;
         };

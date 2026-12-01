@@ -80,6 +80,7 @@ export interface AiSalesProfileContext {
   qualificationCriteria: string | null;
   constraints: string | null;
   typicalNextStep: string | null;
+  targetCustomers: string | null;
 }
 
 export const EMPTY_AI_SALES_PROFILE: AiSalesProfileContext = {
@@ -88,6 +89,7 @@ export const EMPTY_AI_SALES_PROFILE: AiSalesProfileContext = {
   qualificationCriteria: null,
   constraints: null,
   typicalNextStep: null,
+  targetCustomers: null,
 };
 
 export interface AiOrganizationContext {

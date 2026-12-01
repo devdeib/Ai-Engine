@@ -42,6 +42,7 @@ function toAiSalesProfile(
     qualificationCriteria: profile.qualification_criteria,
     constraints: profile.constraints,
     typicalNextStep: profile.typical_next_step,
+    targetCustomers: profile.target_customers,
   };
 }
 

@@ -70,6 +70,11 @@ function stubHappyPath() {
     id: ORG_A,
     name: "Acme Realty",
     slug: "acme",
+    industry: "real_estate",
+    country: "United Arab Emirates",
+    city: "Dubai",
+    website: null,
+    description: null,
     created_at: "2026-01-01T00:00:00Z",
     updated_at: "2026-01-01T00:00:00Z",
     deleted_at: null,
@@ -167,6 +172,7 @@ function stubHappyPath() {
     qualification_criteria: null,
     constraints: null,
     typical_next_step: null,
+    target_customers: null,
   });
 }
 
@@ -314,6 +320,7 @@ describe("buildAiContext", () => {
       qualification_criteria: "Ask budget, timeline, and preferred area",
       constraints: "Never invent prices or availability",
       typical_next_step: "Arrange a viewing",
+      target_customers: "Investors",
     });
 
     const context = await buildAiContext({
@@ -330,6 +337,7 @@ describe("buildAiContext", () => {
       qualificationCriteria: "Ask budget, timeline, and preferred area",
       constraints: "Never invent prices or availability",
       typicalNextStep: "Arrange a viewing",
+      targetCustomers: "Investors",
     });
     expect(JSON.stringify(context)).not.toContain(ORG_A);
   });

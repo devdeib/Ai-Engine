@@ -46,6 +46,11 @@ const org = {
   id: ORG_A,
   name: "Acme Realty",
   slug: "acme",
+  industry: "real_estate" as string | null,
+  country: "United Arab Emirates" as string | null,
+  city: "Dubai" as string | null,
+  website: null as string | null,
+  description: null as string | null,
   created_at: "2026-01-01T00:00:00Z",
   updated_at: "2026-01-01T00:00:00Z",
   deleted_at: null,
@@ -104,6 +109,50 @@ describe("PATCH organization name", () => {
       name: "Marina Homes",
     });
     expect(body.data.name).toBe("Marina Homes");
+  });
+
+  it("updates company metadata for an admin", async () => {
+    vi.mocked(getOrgContext).mockResolvedValue({
+      ...mockOrgContext,
+      member: { ...mockMember, role: "admin" },
+    });
+    const payload = {
+      industry: "brokerage",
+      country: "Saudi Arabia",
+      city: "Riyadh",
+      website: "https://marina.example",
+      description: "Residential brokerage",
+    };
+    vi.mocked(updateOrganization).mockResolvedValue({
+      id: org.id,
+      name: org.name,
+      slug: org.slug,
+      industry: payload.industry,
+      country: payload.country,
+      city: payload.city,
+      website: payload.website,
+      description: payload.description,
+      created_at: org.created_at,
+      updated_at: org.updated_at,
+      deleted_at: org.deleted_at,
+    });
+    const res = await PATCH(makePatch(payload), {
+      params: Promise.resolve({ organizationId: ORG_A }),
+    });
+    const body = await res.json();
+    expect(res.status).toBe(200);
+    expect(updateOrganization).toHaveBeenCalledWith(ORG_A, USER_1, payload);
+    expect(body.data.country).toBe("Saudi Arabia");
+    expect(body.data.industry).toBe("brokerage");
+  });
+
+  it("returns 422 for an invalid website", async () => {
+    vi.mocked(getOrgContext).mockResolvedValue(mockOrgContext);
+    const res = await PATCH(makePatch({ website: "not-a-url" }), {
+      params: Promise.resolve({ organizationId: ORG_A }),
+    });
+    expect(res.status).toBe(422);
+    expect(updateOrganization).not.toHaveBeenCalled();
   });
 });
 

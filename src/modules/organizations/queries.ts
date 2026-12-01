@@ -184,21 +184,47 @@ export async function isMemberOfOrg(
 }
 
 /**
- * Updates organization name.
+ * Updates organization company metadata.
  * Requires owner or admin role.
  */
 export async function updateOrganization(
   organizationId: string,
   userId: string,
-  updates: Pick<Organization, "name">
+  updates: Partial<
+    Pick<
+      Organization,
+      "name" | "industry" | "country" | "city" | "website" | "description"
+    >
+  >
 ): Promise<Organization> {
   await requireOrgRole(organizationId, userId, ["owner", "admin"]);
+
+  const patch: Record<string, string | null> = {};
+  if (updates.name !== undefined) patch.name = updates.name;
+  if (updates.industry !== undefined) patch.industry = updates.industry;
+  if (updates.country !== undefined) patch.country = updates.country;
+  if (updates.city !== undefined) patch.city = updates.city;
+  if (updates.website !== undefined) patch.website = updates.website;
+  if (updates.description !== undefined) patch.description = updates.description;
 
   const supabase = await createClient();
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const table = supabase.from("organizations") as any;
+
+  if (Object.keys(patch).length === 0) {
+    const { data, error } = await table
+      .select("*")
+      .eq("id", organizationId)
+      .is("deleted_at", null)
+      .single();
+    if (error || !data) {
+      throw new NotFoundError("Organization");
+    }
+    return data as Organization;
+  }
+
   const { data, error } = await table
-    .update({ name: updates.name })
+    .update(patch)
     .eq("id", organizationId)
     .select()
     .single();

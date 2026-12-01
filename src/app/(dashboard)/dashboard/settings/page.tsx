@@ -37,19 +37,30 @@ export default async function SettingsPage() {
           <OrganizationSettingsForm
             organizationId={currentOrg.id}
             role={currentOrg.role}
-            initialName={currentOrg.name}
+            initialOrganization={{
+              name: currentOrg.name,
+              industry: currentOrg.industry,
+              country: currentOrg.country,
+              city: currentOrg.city,
+              website: currentOrg.website,
+              description: currentOrg.description,
+            }}
           />
           <Card>
             <CardHeader>
-              <CardTitle className="text-base">Organization</CardTitle>
+              <CardTitle className="text-base">Workspace</CardTitle>
               <CardDescription>
                 You are a{" "}
                 <span className="font-medium capitalize">{currentOrg.role}</span>{" "}
-                of this organization
+                of <span className="font-medium">{currentOrg.name}</span>
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-3">
               <div className="flex justify-between text-sm">
+                <span className="text-muted-foreground">Company</span>
+                <span>{currentOrg.name}</span>
+              </div>
+              <div className="flex justify-between text-sm border-t pt-3">
                 <span className="text-muted-foreground">Slug</span>
                 <span className="font-mono text-xs">{currentOrg.slug}</span>
               </div>

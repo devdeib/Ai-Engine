@@ -3,7 +3,6 @@
  * PATCH /api/v1/organizations/:organizationId  — Update organization
  */
 import { type NextRequest } from "next/server";
-import { z } from "zod";
 import { handleApiError, successResponse } from "@/lib/api/response";
 import { getOrgContext } from "@/lib/api/auth";
 import { validateBody } from "@/lib/api/validate";
@@ -11,14 +10,7 @@ import {
   getOrganization,
   updateOrganization,
 } from "@/modules/organizations/queries";
-
-const updateOrgSchema = z.object({
-  name: z
-    .string()
-    .min(1, "Name is required")
-    .max(255, "Name is too long")
-    .optional(),
-});
+import { updateOrganizationSchema } from "@/modules/organizations/organization-schema";
 
 interface RouteContext {
   params: Promise<{ organizationId: string }>;
@@ -40,16 +32,9 @@ export async function PATCH(req: NextRequest, context: RouteContext) {
       "owner",
       "admin",
     ]);
-    const body = await validateBody(req, updateOrgSchema);
+    const body = await validateBody(req, updateOrganizationSchema);
 
-    if (!body.name) {
-      const org = await getOrganization(organizationId, user.id);
-      return successResponse(org);
-    }
-
-    const updated = await updateOrganization(organizationId, user.id, {
-      name: body.name,
-    });
+    const updated = await updateOrganization(organizationId, user.id, body);
     return successResponse(updated);
   });
 }

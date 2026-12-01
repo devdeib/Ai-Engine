@@ -38,6 +38,14 @@ const validSignup = {
   email: "pilot@example.com",
   password: "long-enough-password",
   fullName: "Pilot User",
+  companyName: "Pilot Realty",
+  industry: "real_estate",
+  country: "United Arab Emirates",
+  city: "Dubai",
+  website: "https://pilot.example",
+  businessDescription: "Residential brokerage",
+  offeringSummary: "Apartments and villas",
+  targetCustomers: "End users and investors",
 };
 
 describe("signUpAction", () => {
@@ -64,6 +72,16 @@ describe("signUpAction", () => {
     expect(createClient).not.toHaveBeenCalled();
   });
 
+  it("returns field errors when company name is missing", async () => {
+    process.env.ALLOW_PUBLIC_SIGNUP = "true";
+    const result = await signUpAction(
+      {},
+      form({ ...validSignup, companyName: "A" })
+    );
+    expect(result.fieldErrors?.companyName).toBeDefined();
+    expect(createClient).not.toHaveBeenCalled();
+  });
+
   it("redirects to the dashboard when Auth returns an immediate session", async () => {
     process.env.ALLOW_PUBLIC_SIGNUP = "true";
     const signUp = vi.fn().mockResolvedValue({
@@ -85,7 +103,17 @@ describe("signUpAction", () => {
       password: validSignup.password,
       options: {
         emailRedirectTo: "https://ai-engine-ecru.vercel.app/auth/confirm",
-        data: { full_name: validSignup.fullName },
+        data: {
+          full_name: validSignup.fullName,
+          company_name: validSignup.companyName,
+          industry: validSignup.industry,
+          country: validSignup.country,
+          city: validSignup.city,
+          website: validSignup.website,
+          business_description: validSignup.businessDescription,
+          offering_summary: validSignup.offeringSummary,
+          target_customers: validSignup.targetCustomers,
+        },
       },
     });
     expect(redirect).toHaveBeenCalledWith("/dashboard");
