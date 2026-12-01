@@ -8,7 +8,9 @@ vi.mock("@supabase/ssr", () => ({
 import { createServerClient } from "@supabase/ssr";
 import { proxy } from "@/proxy";
 
-function clientWithUser(user: { id: string } | null) {
+function clientWithUser(
+  user: { id: string; email_confirmed_at?: string | null } | null
+) {
   vi.mocked(createServerClient).mockReturnValue({
     auth: {
       getUser: vi.fn().mockResolvedValue({ data: { user } }),
@@ -39,10 +41,32 @@ describe("dashboard session gate", () => {
     expect(response.headers.get("location")).toBeNull();
   });
 
-  it("allows a signed-in user into the dashboard", async () => {
-    clientWithUser({ id: "user-1" });
+  it("allows a signed-in confirmed user into the dashboard", async () => {
+    clientWithUser({
+      id: "user-1",
+      email_confirmed_at: "2026-12-01T10:00:00.000Z",
+    });
     const response = await proxy(
       new NextRequest("https://ai-engine-ecru.vercel.app/dashboard")
+    );
+    expect(response.headers.get("location")).toBeNull();
+  });
+
+  it("blocks an unverified session from the dashboard", async () => {
+    clientWithUser({ id: "user-1", email_confirmed_at: null });
+    const response = await proxy(
+      new NextRequest("https://ai-engine-ecru.vercel.app/dashboard")
+    );
+    expect(response.status).toBe(307);
+    expect(response.headers.get("location")).toBe(
+      "https://ai-engine-ecru.vercel.app/auth/check-email"
+    );
+  });
+
+  it("does not bounce an unverified user from login to the dashboard", async () => {
+    clientWithUser({ id: "user-1", email_confirmed_at: null });
+    const response = await proxy(
+      new NextRequest("https://ai-engine-ecru.vercel.app/login")
     );
     expect(response.headers.get("location")).toBeNull();
   });

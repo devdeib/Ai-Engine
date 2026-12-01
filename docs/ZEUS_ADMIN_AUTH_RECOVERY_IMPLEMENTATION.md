@@ -53,6 +53,14 @@ Recovery:
 <p><a href="{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=recovery">Set a new password</a></p>
 ```
 
+Confirm signup (required when hosted “Confirm email” is enabled):
+
+```html
+<h2>Confirm your email</h2>
+<p>Follow this link to verify your ZEUS account.</p>
+<p><a href="{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&type=signup">Verify email</a></p>
+```
+
 `{{ .ConfirmationURL }}` is intentionally unused.
 
 ## Vercel Preview

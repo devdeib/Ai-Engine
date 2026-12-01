@@ -8,8 +8,16 @@
 import { redirect } from "next/navigation";
 import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
+import { env } from "@/lib/env";
 import { logger } from "@/lib/logger";
 import { isPublicSignupEnabled } from "@/modules/auth/public-signup";
+import {
+  isEmailNotConfirmedAuthError,
+} from "@/modules/auth/email-confirmation";
+import {
+  isSignUpAlreadyRegisteredMessage,
+  resolveSignUpOutcome,
+} from "@/modules/auth/signup-outcome";
 
 const signInSchema = z.object({
   email: z.string().email("Invalid email address"),
@@ -48,6 +56,9 @@ export async function signInAction(
   });
 
   if (error) {
+    if (isEmailNotConfirmedAuthError(error.message)) {
+      redirect("/auth/check-email");
+    }
     logger.warn("Sign-in failed", { email: parsed.data.email });
     return { error: "Invalid email or password" };
   }
@@ -77,10 +88,11 @@ export async function signUpAction(
   }
 
   const supabase = await createClient();
-  const { error } = await supabase.auth.signUp({
+  const { data, error } = await supabase.auth.signUp({
     email: parsed.data.email,
     password: parsed.data.password,
     options: {
+      emailRedirectTo: `${env.NEXT_PUBLIC_APP_URL}/auth/confirm`,
       data: {
         full_name: parsed.data.fullName,
       },
@@ -88,11 +100,21 @@ export async function signUpAction(
   });
 
   if (error) {
-    if (error.message.toLowerCase().includes("already registered")) {
-      return { error: "An account with this email already exists" };
+    // Do not reveal whether the address is already registered.
+    if (isSignUpAlreadyRegisteredMessage(error.message)) {
+      redirect("/auth/check-email");
     }
     logger.error("Sign-up failed", { error: error.message });
     return { error: "Failed to create account. Please try again." };
+  }
+
+  const outcome = resolveSignUpOutcome({
+    user: data.user,
+    session: data.session,
+  });
+
+  if (outcome.kind === "confirmation_required") {
+    redirect("/auth/check-email");
   }
 
   redirect("/dashboard");

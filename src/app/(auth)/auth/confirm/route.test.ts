@@ -93,6 +93,43 @@ describe("GET /auth/confirm", () => {
     expect(setCookie).toContain("sb-refresh-token=refresh-session");
   });
 
+  it("verifies a signup token and opens the dashboard with session cookies", async () => {
+    clientThatSetsSession();
+
+    const response = await GET(
+      request("?token_hash=signup-hash&type=signup")
+    );
+    const location = response.headers.get("location") ?? "";
+    const setCookie = response.headers.getSetCookie().join("\n");
+
+    expect(response.status).toBe(307);
+    expect(location).toBe("https://ai-engine-ecru.vercel.app/dashboard");
+    expect(location).not.toContain("signup-hash");
+    expect(location).not.toContain("token_hash");
+    expect(setCookie).toContain("sb-access-token=access-session");
+    expect(setCookie).toContain("sb-refresh-token=refresh-session");
+    expect(setCookie).toMatch(/HttpOnly/i);
+  });
+
+  it("sends a failed signup confirmation to the expired error page", async () => {
+    vi.mocked(createServerClient).mockReturnValue({
+      auth: {
+        verifyOtp: vi.fn().mockResolvedValue({
+          error: { message: "Email link is invalid or has expired" },
+        }),
+      },
+    } as never);
+
+    const response = await GET(request("?token_hash=spent-signup&type=signup"));
+    const location = response.headers.get("location") ?? "";
+
+    expect(location).toBe(
+      "https://ai-engine-ecru.vercel.app/auth/confirm/error?reason=expired"
+    );
+    expect(location).not.toContain("spent-signup");
+    expect(response.headers.getSetCookie()).toEqual([]);
+  });
+
   it("sends an expired token to the recovery message without cookies or the hash", async () => {
     vi.mocked(createServerClient).mockReturnValue({
       auth: {

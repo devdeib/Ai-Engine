@@ -3,6 +3,7 @@ import { logger } from "@/lib/logger";
 import {
   confirmAuthLink,
   confirmErrorPath,
+  confirmSuccessPath,
   parseConfirmQuery,
   type ConfirmFailureReason,
 } from "@/modules/auth/confirm-link";
@@ -20,6 +21,9 @@ function failureRedirect(request: NextRequest, reason: ConfirmFailureReason) {
  * Email clients open this URL. Verification runs here so the one-time
  * token is not spent by prefetching /auth/v1/verify. Session cookies are
  * attached to the redirect response.
+ *
+ * Supported types: invite, recovery → /auth/set-password
+ *                  signup, email → /dashboard
  */
 export async function GET(request: NextRequest) {
   const parsed = parseConfirmQuery(request.nextUrl.searchParams);
@@ -28,7 +32,7 @@ export async function GET(request: NextRequest) {
   }
 
   const success = NextResponse.redirect(
-    new URL("/auth/set-password", request.url)
+    new URL(confirmSuccessPath(parsed.type), request.url)
   );
   const supabase = createConfirmSessionClient(request, success);
   const result = await confirmAuthLink(supabase, {
