@@ -12,7 +12,7 @@ const pr1Migration = readFileSync(
 const freeAccessMigration = readFileSync(
   resolve(
     process.cwd(),
-    "supabase/migrations/20261202150000_free_access_no_organization_cap.sql"
+    "supabase/migrations/20261202144205_free_access_no_organization_cap.sql"
   ),
   "utf8"
 );
@@ -171,7 +171,7 @@ describe("free access corrective migration (no organization cap)", () => {
 
 describe("free access SQL suite documentation", () => {
   it("covers registration switch, unlimited admits, and suspend without quota", () => {
-    expect(sqlSuite).toContain("20261202150000_free_access_no_organization_cap");
+    expect(sqlSuite).toContain("20261202144205_free_access_no_organization_cap");
     expect(sqlSuite).toContain("PUBLIC_SIGNUP_DISABLED");
     expect(sqlSuite).toContain("Unlimited free admits (no organization-count cap)");
     expect(sqlSuite).toContain("EXPIRATION_DISABLED");

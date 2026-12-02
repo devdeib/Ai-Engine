@@ -1,7 +1,7 @@
 -- =============================================================================
 -- Migration: Free access — remove organization pilot quota cap
 -- Created:   2026-12-02
--- Version:   20261202150000
+-- Version:   20261202144205
 -- Depends-on: 20261202134220_organization_entitlements.sql
 --
 -- PRODUCT RULES (testing / validation phase)

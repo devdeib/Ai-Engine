@@ -35,7 +35,7 @@
  *   20261201000001_company_onboarding.sql
  *   20261202000001_signup_resend_rate_limits.sql
  *   20261202134220_organization_entitlements.sql
- *   20261202150000_free_access_no_organization_cap.sql
+ *   20261202144205_free_access_no_organization_cap.sql
  *
  * Re-generate (or update manually) whenever the schema changes.
  */
