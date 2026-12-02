@@ -55,11 +55,24 @@ describe("free access corrective migration (no organization cap)", () => {
     expect(freeAccessMigration).toContain(
       "DROP COLUMN IF EXISTS admitted_count"
     );
-    expect(freeAccessMigration).toContain("public_signup_enabled = TRUE");
     expect(freeAccessMigration).toContain("set_public_signup_enabled");
     expect(freeAccessMigration).not.toContain("PILOT_QUOTA_EXHAUSTED");
     expect(freeAccessMigration).not.toContain("admitted_count <= 2");
     expect(freeAccessMigration).not.toContain("v_count >= 2");
+  });
+
+  it("does not force public_signup_enabled back to TRUE", () => {
+    // Preserve the owner's configured registration switch exactly.
+    expect(freeAccessMigration).not.toMatch(
+      /UPDATE\s+public\.organization_entitlement_pilot_quota[\s\S]*?public_signup_enabled\s*=\s*TRUE/i
+    );
+    expect(freeAccessMigration).toContain(
+      "Intentionally do NOT update public_signup_enabled here"
+    );
+    // Original schema migration still owns the default-enabled seed.
+    expect(pr1Migration).toMatch(
+      /INSERT INTO public\.organization_entitlement_pilot_quota[\s\S]*public_signup_enabled/i
+    );
   });
 
   it("disables automatic expiration enforcement", () => {

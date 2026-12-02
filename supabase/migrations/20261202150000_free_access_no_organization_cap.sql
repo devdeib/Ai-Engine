@@ -7,8 +7,10 @@
 -- PRODUCT RULES (testing / validation phase)
 -- ------------------------------------------
 -- * ZEUS is free: no organization-count limit.
--- * Public registration stays open unless the owner manually disables it
+-- * Public registration remains under the owner's manual switch
 --   (organization_entitlement_pilot_quota.public_signup_enabled + app env).
+--   This migration preserves the existing switch value; it does not reopen
+--   registration if the owner previously disabled it.
 -- * Every new organization receives active free access automatically.
 -- * Existing organizations retain access.
 -- * No subscriptions, payments, trials, or automatic expiration enforcement.
@@ -1161,12 +1163,8 @@ GRANT EXECUTE ON FUNCTION public._apply_free_access_normalization() TO service_r
 
 SELECT public._apply_free_access_normalization();
 
--- Keep registration open unless the owner manually disables it later.
-UPDATE public.organization_entitlement_pilot_quota
-SET
-  public_signup_enabled = TRUE,
-  updated_at = NOW()
-WHERE id = 1;
+-- Intentionally do NOT update public_signup_enabled here. Preserve whatever
+-- value the owner already configured (including disabled).
 
 -- Drop the hard cap column last (functions above no longer reference it).
 ALTER TABLE public.organization_entitlement_pilot_quota
