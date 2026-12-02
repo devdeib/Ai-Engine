@@ -2,7 +2,6 @@
  * Signup confirmation email resend helpers.
  * Never reveal whether an address is registered.
  */
-import { z } from "zod";
 
 export const GENERIC_RESEND_SUCCESS_MESSAGE =
   "If that address needs verification, a new confirmation email is on the way. Check your inbox and spam folder.";
@@ -13,16 +12,8 @@ export const GENERIC_RESEND_RATE_LIMIT_MESSAGE =
 export const GENERIC_RESEND_ERROR_MESSAGE =
   "Unable to send a confirmation email right now. Please try again shortly.";
 
-export const resendConfirmationSchema = z.object({
-  email: z
-    .string()
-    .trim()
-    .min(1, "Email is required")
-    .email("Invalid email address")
-    .transform((value) => value.toLowerCase()),
-});
-
-export type ResendConfirmationInput = z.infer<typeof resendConfirmationSchema>;
+export const MISSING_PENDING_CONFIRMATION_EMAIL_MESSAGE =
+  "We could not verify which email needs confirmation. Please sign up again to restart verification, or return to sign in.";
 
 export function isResendRateLimitError(message: string): boolean {
   return /rate.?limit|too many requests|over_email_send_rate_limit|email rate limit|only request this after|security purposes.*only request/i.test(

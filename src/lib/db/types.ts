@@ -218,6 +218,46 @@ export interface Database {
           updated_at?: string;
         };
       };
+      auth_signup_resend_rate_limits: {
+        Row: {
+          email_hash: string;
+          attempts: Array<{ id: string; at: string }>;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          email_hash: string;
+          attempts?: Array<{ id: string; at: string }>;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          email_hash?: string;
+          attempts?: Array<{ id: string; at: string }>;
+          created_at?: string;
+          updated_at?: string;
+        };
+      };
+      auth_signup_resend_global_guard: {
+        Row: {
+          id: number;
+          window_started_at: string;
+          new_hash_count: number;
+          updated_at: string;
+        };
+        Insert: {
+          id?: number;
+          window_started_at?: string;
+          new_hash_count?: number;
+          updated_at?: string;
+        };
+        Update: {
+          id?: number;
+          window_started_at?: string;
+          new_hash_count?: number;
+          updated_at?: string;
+        };
+      };
       organization_members: {
         Row: {
           id: string;
@@ -1010,6 +1050,22 @@ export interface Database {
       auth_user_role_in_org: {
         Args: { p_organization_id: string };
         Returns: MemberRole | null;
+      };
+      claim_signup_resend_attempt: {
+        Args: { p_email_hash: string };
+        Returns: {
+          allowed: boolean;
+          reason: string;
+          retry_after_seconds: number;
+          attempt_id?: string;
+        };
+      };
+      release_signup_resend_attempt: {
+        Args: { p_email_hash: string; p_attempt_id: string };
+        Returns: {
+          released: boolean;
+          reason: string;
+        };
       };
       claim_ai_execution_jobs: {
         Args: {

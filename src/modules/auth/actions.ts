@@ -24,9 +24,18 @@ import {
 } from "@/modules/auth/signup-schema";
 import {
   GENERIC_RESEND_ERROR_MESSAGE,
-  resendConfirmationSchema,
+  MISSING_PENDING_CONFIRMATION_EMAIL_MESSAGE,
   resolveResendConfirmationOutcome,
 } from "@/modules/auth/resend-confirmation";
+import {
+  readPendingConfirmationEmail,
+  setPendingConfirmationEmailCookie,
+} from "@/modules/auth/pending-confirmation-cookie";
+import {
+  RESEND_COOLDOWN_SECONDS,
+  claimSignupResendAttempt,
+  releaseSignupResendAttempt,
+} from "@/modules/auth/resend-rate-limit";
 
 const signInSchema = z.object({
   email: z.string().email("Invalid email address"),
@@ -37,6 +46,7 @@ export interface AuthActionResult {
   error?: string;
   success?: string;
   fieldErrors?: Record<string, string[]>;
+  retryAfterSeconds?: number;
 }
 
 export async function signInAction(
@@ -61,9 +71,10 @@ export async function signInAction(
 
   if (error) {
     if (isEmailNotConfirmedAuthError(error.message)) {
+      await setPendingConfirmationEmailCookie(parsed.data.email);
       redirect("/auth/check-email");
     }
-    logger.warn("Sign-in failed", { email: parsed.data.email });
+    logger.warn("Sign-in failed");
     return { error: "Invalid email or password" };
   }
 
@@ -112,6 +123,7 @@ export async function signUpAction(
   if (error) {
     // Do not reveal whether the address is already registered.
     if (isSignUpAlreadyRegisteredMessage(error.message)) {
+      await setPendingConfirmationEmailCookie(parsed.data.email);
       redirect("/auth/check-email");
     }
     logger.error("Sign-up failed", { error: error.message });
@@ -124,6 +136,7 @@ export async function signUpAction(
   });
 
   if (outcome.kind === "confirmation_required") {
+    await setPendingConfirmationEmailCookie(parsed.data.email);
     redirect("/auth/check-email");
   }
 
@@ -137,28 +150,42 @@ export async function signOutAction(): Promise<void> {
 }
 
 /**
- * Request a fresh signup confirmation email.
+ * Request a fresh signup confirmation email for the cookie-bound address only.
  * Does not create accounts, mutate metadata, or reveal whether the address exists.
  */
 export async function resendSignupConfirmationAction(
   _prevState: AuthActionResult,
-  formData: FormData
+  _formData: FormData
 ): Promise<AuthActionResult> {
-  const parsed = resendConfirmationSchema.safeParse({
-    email: formData.get("email") ?? "",
-  });
-
-  if (!parsed.success) {
-    return { fieldErrors: parsed.error.flatten().fieldErrors };
+  // Ignore any client-submitted email. The signed cookie is authoritative.
+  const boundEmail = await readPendingConfirmationEmail();
+  if (!boundEmail) {
+    return { error: MISSING_PENDING_CONFIRMATION_EMAIL_MESSAGE };
   }
 
   const emailRedirectTo = `${env.NEXT_PUBLIC_APP_URL}/auth/confirm`;
+  let reservedAttemptId: string | null = null;
 
   try {
+    // Reserve the attempt first so concurrent requests cannot bypass limits.
+    // Completed Auth responses keep the consumed attempt. Unexpected failures
+    // after a successful claim release only this reservation's attempt ID.
+    const rateLimit = await claimSignupResendAttempt(boundEmail);
+    if (!rateLimit.allowed || !rateLimit.attemptId) {
+      logger.warn("Signup confirmation resend application rate-limited", {
+        reason: rateLimit.reason,
+      });
+      return {
+        error: rateLimit.message,
+        retryAfterSeconds: rateLimit.retryAfterSeconds,
+      };
+    }
+    reservedAttemptId = rateLimit.attemptId;
+
     const supabase = await createClient();
     const { error } = await supabase.auth.resend({
       type: "signup",
-      email: parsed.data.email,
+      email: boundEmail,
       options: {
         emailRedirectTo,
       },
@@ -166,19 +193,33 @@ export async function resendSignupConfirmationAction(
 
     const outcome = resolveResendConfirmationOutcome(error?.message);
     if (outcome.kind === "rate_limited") {
+      // Provider rate-limit is a completed Auth response; keep the attempt.
       logger.warn("Signup confirmation resend rate-limited");
-      return { error: outcome.message };
+      return {
+        error: outcome.message,
+        retryAfterSeconds: RESEND_COOLDOWN_SECONDS,
+      };
     }
 
     if (error) {
-      // Do not log the email or raw Auth payload; keep the response generic.
+      // Anti-enumeration / other Auth errors still consume the attempt.
       logger.warn("Signup confirmation resend returned Auth error", {
         reason: "auth_error",
       });
     }
 
-    return { success: outcome.message };
+    return {
+      success: outcome.message,
+      retryAfterSeconds: RESEND_COOLDOWN_SECONDS,
+    };
   } catch {
+    if (reservedAttemptId) {
+      try {
+        await releaseSignupResendAttempt(boundEmail, reservedAttemptId);
+      } catch {
+        logger.warn("Signup confirmation resend attempt release failed");
+      }
+    }
     logger.error("Signup confirmation resend failed unexpectedly");
     return { error: GENERIC_RESEND_ERROR_MESSAGE };
   }
