@@ -434,6 +434,8 @@ WHERE organization_id = (SELECT org_id FROM _ent_test_orgs WHERE label = 'cleanu
   AND action = 'signup_race_loser_cleanup'; -- true
 
 -- 10. Soft-deleted organizations cannot be pilot-admitted
+--     Regression: direct mutate(... 'pilot_admit' ...) must re-read deleted_at
+--     under FOR UPDATE AFTER acquiring the quota lock (not a stale pre-lock read).
 SELECT public.set_public_signup_enabled(true, NULL, 'enable for soft-delete admit tests')
   AS enable_signup_for_deleted_tests;
 
@@ -451,6 +453,23 @@ SELECT public.try_admit_pilot_organization(
   (SELECT org_id FROM _ent_test_orgs WHERE label = 'd'),
   'signup'
 ) -> 'error' ->> 'code' AS soft_deleted_try_admit; -- ORG_DELETED
+
+-- Source-order regression for mutate pilot path: quota lock precedes org FOR UPDATE
+-- which precedes ORG_DELETED check (stale deleted_at race fix).
+SELECT
+  position('v_quota := public._lock_pilot_quota()' in def) AS quota_lock_pos,
+  position('FROM public.organizations' in def) AS org_pos,
+  position('FOR UPDATE' in substring(def from position('FROM public.organizations' in def))) AS org_for_update_rel,
+  position('ORG_DELETED' in def) AS org_deleted_pos
+FROM (
+  SELECT pg_get_functiondef(p.oid) AS def
+  FROM pg_proc p
+  JOIN pg_namespace n ON n.oid = p.pronamespace
+  WHERE n.nspname = 'public'
+    AND p.proname = 'mutate_organization_entitlement'
+) s;
+-- expect: quota_lock_pos > 0, org_pos > quota_lock_pos, org_for_update_rel > 0,
+--         org_deleted_pos > org_pos
 
 -- Restore org d for any later checks (still inside outer TX)
 UPDATE public.organizations

@@ -196,18 +196,54 @@ describe("organization entitlements migration contract (PR1)", () => {
     expect(body).toContain("cannot finalize quota loser for an admitted pilot");
   });
 
-  it("uses quota-first lock ordering for try_admit and finalize", () => {
+  it("uses quota → org FOR UPDATE → entitlement lock order on quota-affecting paths", () => {
     const tryAdmit = functionBody("try_admit_pilot_organization");
     const finalize = functionBody("finalize_signup_quota_loser");
+    const mutate = functionBody("mutate_organization_entitlement");
 
     for (const body of [tryAdmit, finalize]) {
-      const quotaPos = body.indexOf("_lock_pilot_quota");
-      const orgPos = body.indexOf("FROM public.organizations");
-      const entPos = body.indexOf("FROM public.organization_entitlements");
+      const quotaPos = body.indexOf("v_quota := public._lock_pilot_quota()");
+      const orgForUpdatePos = body.search(
+        /FROM public\.organizations[\s\S]*?FOR UPDATE/
+      );
+      const entForUpdatePos = body.search(
+        /FROM public\.organization_entitlements[\s\S]*?FOR UPDATE/
+      );
       expect(quotaPos).toBeGreaterThanOrEqual(0);
-      expect(orgPos).toBeGreaterThan(quotaPos);
-      expect(entPos).toBeGreaterThan(orgPos);
+      expect(orgForUpdatePos).toBeGreaterThan(quotaPos);
+      expect(entForUpdatePos).toBeGreaterThan(orgForUpdatePos);
     }
+
+    // Direct mutate(... pilot_admit ...) must lock quota BEFORE reading org
+    // deleted_at under FOR UPDATE (regression for stale deleted_at race).
+    const pilotOpsPos = mutate.indexOf("v_pilot_ops :=");
+    const quotaBranch = mutate.slice(pilotOpsPos);
+    const ifPilotPos = quotaBranch.indexOf("IF v_pilot_ops THEN");
+    const elsePos = quotaBranch.indexOf("ELSE", ifPilotPos);
+    const pilotBranch = quotaBranch.slice(ifPilotPos, elsePos);
+
+    const mutateQuotaPos = pilotBranch.indexOf(
+      "v_quota := public._lock_pilot_quota()"
+    );
+    const mutateOrgForUpdatePos = pilotBranch.search(
+      /FROM public\.organizations[\s\S]*?FOR UPDATE/
+    );
+    const mutateOrgDeletedCheckPos = pilotBranch.indexOf(
+      "p_action = 'pilot_admit' AND v_org_deleted_at IS NOT NULL"
+    );
+    expect(mutateQuotaPos).toBeGreaterThanOrEqual(0);
+    expect(mutateOrgForUpdatePos).toBeGreaterThan(mutateQuotaPos);
+    expect(mutateOrgDeletedCheckPos).toBeGreaterThan(mutateOrgForUpdatePos);
+    expect(pilotBranch).toContain("ORG_DELETED");
+
+    // Entitlement lock follows the pilot-ops org lock in the full function body.
+    const mutateEntPos = mutate.search(
+      /FROM public\.organization_entitlements[\s\S]*?FOR UPDATE/
+    );
+    const mutateQuotaAbs = mutate.indexOf(
+      "v_quota := public._lock_pilot_quota()"
+    );
+    expect(mutateEntPos).toBeGreaterThan(mutateQuotaAbs);
   });
 
   it("rejects pilot_admit for soft-deleted organizations", () => {
@@ -279,6 +315,7 @@ describe("organization entitlements migration contract (PR1)", () => {
     expect(sqlSuite).toContain("ORG_DELETED");
     expect(sqlSuite).toContain("soft_deleted_mutate_pilot");
     expect(sqlSuite).toContain("pilot_cleanup_rejected");
+    expect(sqlSuite).toContain("stale deleted_at race");
     expect(sqlSuite).toContain(
       "does NOT run true multi-session concurrency tests"
     );

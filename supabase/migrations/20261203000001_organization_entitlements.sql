@@ -480,24 +480,6 @@ BEGIN
     RETURN public._entitlement_error('INVALID_INPUT', 'invalid actor_type');
   END IF;
 
-  SELECT deleted_at
-  INTO v_org_deleted_at
-  FROM public.organizations
-  WHERE id = p_organization_id;
-
-  IF NOT FOUND THEN
-    RETURN public._entitlement_error('ORG_NOT_FOUND', 'organization not found');
-  END IF;
-
-  -- Soft-deleted organizations must not receive new pilot admissions.
-  -- Other actions (e.g. revoke/suspend/expire/admin cleanup) remain available.
-  IF p_action = 'pilot_admit' AND v_org_deleted_at IS NOT NULL THEN
-    RETURN public._entitlement_error(
-      'ORG_DELETED',
-      'pilot_admit rejected because the organization is soft-deleted'
-    );
-  END IF;
-
   v_pilot_ops := p_action IN (
     'pilot_admit',
     'revoke_pilot',
@@ -506,7 +488,40 @@ BEGIN
   );
 
   IF v_pilot_ops THEN
+    -- Quota-affecting lock order (matches try_admit / finalize):
+    -- 1) quota singleton  2) organization FOR UPDATE  3) entitlement FOR UPDATE
+    -- Organization deleted_at MUST be read after the quota lock so a concurrent
+    -- finalize_signup_quota_loser soft-delete cannot be missed.
     v_quota := public._lock_pilot_quota();
+
+    SELECT deleted_at
+    INTO v_org_deleted_at
+    FROM public.organizations
+    WHERE id = p_organization_id
+    FOR UPDATE;
+
+    IF NOT FOUND THEN
+      RETURN public._entitlement_error('ORG_NOT_FOUND', 'organization not found');
+    END IF;
+
+    -- Soft-deleted organizations must not receive new pilot admissions.
+    -- Other quota-affecting actions (revoke/grant) remain available.
+    IF p_action = 'pilot_admit' AND v_org_deleted_at IS NOT NULL THEN
+      RETURN public._entitlement_error(
+        'ORG_DELETED',
+        'pilot_admit rejected because the organization is soft-deleted'
+      );
+    END IF;
+  ELSE
+    -- Non-quota actions: existence check only (unchanged behavior).
+    SELECT deleted_at
+    INTO v_org_deleted_at
+    FROM public.organizations
+    WHERE id = p_organization_id;
+
+    IF NOT FOUND THEN
+      RETURN public._entitlement_error('ORG_NOT_FOUND', 'organization not found');
+    END IF;
   END IF;
 
   SELECT *
