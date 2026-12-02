@@ -33,9 +33,35 @@
  *   20260912000001_lead_qualification_facts.sql
  *   20261129000001_organization_members_profile_fkey.sql
  *   20261201000001_company_onboarding.sql
+ *   20261202000001_signup_resend_rate_limits.sql
+ *   20261202134220_organization_entitlements.sql
  *
  * Re-generate (or update manually) whenever the schema changes.
  */
+
+export type OrganizationEntitlementStatus =
+  | "active"
+  | "suspended"
+  | "expired"
+  | "pending";
+
+export type OrganizationEntitlementAccessSource =
+  | "pilot_free"
+  | "manual_grant"
+  | "trial"
+  | "paid"
+  | "none";
+
+export type OrganizationEntitlementActorType =
+  | "platform_admin"
+  | "system"
+  | "signup"
+  | "bootstrap";
+
+export type PlatformAdminEventAction =
+  | "bootstrap"
+  | "grant_admin"
+  | "revoke_admin";
 
 // ---------------------------------------------------------------------------
 // Enum value types
@@ -256,6 +282,163 @@ export interface Database {
           window_started_at?: string;
           new_hash_count?: number;
           updated_at?: string;
+        };
+      };
+      organization_entitlements: {
+        Row: {
+          organization_id: string;
+          status: OrganizationEntitlementStatus;
+          access_source: OrganizationEntitlementAccessSource;
+          expires_at: string | null;
+          suspended_at: string | null;
+          suspended_reason: string | null;
+          reactivated_at: string | null;
+          granted_by_user_id: string | null;
+          notes: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          organization_id: string;
+          status: OrganizationEntitlementStatus;
+          access_source: OrganizationEntitlementAccessSource;
+          expires_at?: string | null;
+          suspended_at?: string | null;
+          suspended_reason?: string | null;
+          reactivated_at?: string | null;
+          granted_by_user_id?: string | null;
+          notes?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          organization_id?: string;
+          status?: OrganizationEntitlementStatus;
+          access_source?: OrganizationEntitlementAccessSource;
+          expires_at?: string | null;
+          suspended_at?: string | null;
+          suspended_reason?: string | null;
+          reactivated_at?: string | null;
+          granted_by_user_id?: string | null;
+          notes?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+      };
+      organization_entitlement_pilot_quota: {
+        Row: {
+          id: number;
+          admitted_count: number;
+          public_signup_enabled: boolean;
+          updated_at: string;
+        };
+        Insert: {
+          id?: number;
+          admitted_count?: number;
+          public_signup_enabled?: boolean;
+          updated_at?: string;
+        };
+        Update: {
+          id?: number;
+          admitted_count?: number;
+          public_signup_enabled?: boolean;
+          updated_at?: string;
+        };
+      };
+      organization_entitlement_events: {
+        Row: {
+          id: string;
+          organization_id: string;
+          actor_type: OrganizationEntitlementActorType;
+          actor_user_id: string | null;
+          action: string;
+          from_status: string | null;
+          to_status: string | null;
+          from_access_source: string | null;
+          to_access_source: string | null;
+          from_expires_at: string | null;
+          to_expires_at: string | null;
+          reason: string | null;
+          metadata: Record<string, unknown>;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          organization_id: string;
+          actor_type: OrganizationEntitlementActorType;
+          actor_user_id?: string | null;
+          action: string;
+          from_status?: string | null;
+          to_status?: string | null;
+          from_access_source?: string | null;
+          to_access_source?: string | null;
+          from_expires_at?: string | null;
+          to_expires_at?: string | null;
+          reason?: string | null;
+          metadata?: Record<string, unknown>;
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          organization_id?: string;
+          actor_type?: OrganizationEntitlementActorType;
+          actor_user_id?: string | null;
+          action?: string;
+          from_status?: string | null;
+          to_status?: string | null;
+          from_access_source?: string | null;
+          to_access_source?: string | null;
+          from_expires_at?: string | null;
+          to_expires_at?: string | null;
+          reason?: string | null;
+          metadata?: Record<string, unknown>;
+          created_at?: string;
+        };
+      };
+      platform_admins: {
+        Row: {
+          user_id: string;
+          created_at: string;
+          created_by_user_id: string | null;
+          notes: string | null;
+        };
+        Insert: {
+          user_id: string;
+          created_at?: string;
+          created_by_user_id?: string | null;
+          notes?: string | null;
+        };
+        Update: {
+          user_id?: string;
+          created_at?: string;
+          created_by_user_id?: string | null;
+          notes?: string | null;
+        };
+      };
+      platform_admin_events: {
+        Row: {
+          id: string;
+          actor_user_id: string | null;
+          action: PlatformAdminEventAction;
+          target_user_id: string;
+          metadata: Record<string, unknown>;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          actor_user_id?: string | null;
+          action: PlatformAdminEventAction;
+          target_user_id: string;
+          metadata?: Record<string, unknown>;
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          actor_user_id?: string | null;
+          action?: PlatformAdminEventAction;
+          target_user_id?: string;
+          metadata?: Record<string, unknown>;
+          created_at?: string;
         };
       };
       organization_members: {
@@ -1067,6 +1250,58 @@ export interface Database {
           reason: string;
         };
       };
+      mutate_organization_entitlement: {
+        Args: {
+          p_organization_id: string;
+          p_action: string;
+          p_actor_type?: OrganizationEntitlementActorType;
+          p_actor_user_id?: string | null;
+          p_reason?: string | null;
+          p_expires_at?: string | null;
+          p_clear_expires_at?: boolean;
+          p_notes?: string | null;
+          p_metadata?: Record<string, unknown>;
+        };
+        Returns: Record<string, unknown>;
+      };
+      try_admit_pilot_organization: {
+        Args: {
+          p_organization_id: string;
+          p_actor_type?: OrganizationEntitlementActorType;
+          p_actor_user_id?: string | null;
+          p_metadata?: Record<string, unknown>;
+        };
+        Returns: Record<string, unknown>;
+      };
+      set_public_signup_enabled: {
+        Args: {
+          p_enabled: boolean;
+          p_actor_user_id?: string | null;
+          p_reason?: string | null;
+          p_metadata?: Record<string, unknown>;
+        };
+        Returns: Record<string, unknown>;
+      };
+      finalize_signup_quota_loser: {
+        Args: {
+          p_organization_id: string;
+          p_user_id: string;
+          p_metadata?: Record<string, unknown>;
+        };
+        Returns: Record<string, unknown>;
+      };
+      provision_organization_as_admin: {
+        Args: {
+          p_name: string;
+          p_slug: string;
+          p_owner_user_id: string;
+          p_actor_user_id?: string | null;
+          p_notes?: string | null;
+          p_expires_at?: string | null;
+          p_metadata?: Record<string, unknown>;
+        };
+        Returns: Record<string, unknown>;
+      };
       claim_ai_execution_jobs: {
         Args: {
           p_limit?: number;
@@ -1136,6 +1371,16 @@ export type Organization =
 export type Profile = Database["public"]["Tables"]["profiles"]["Row"];
 export type OrganizationMember =
   Database["public"]["Tables"]["organization_members"]["Row"];
+export type OrganizationEntitlement =
+  Database["public"]["Tables"]["organization_entitlements"]["Row"];
+export type OrganizationEntitlementPilotQuota =
+  Database["public"]["Tables"]["organization_entitlement_pilot_quota"]["Row"];
+export type OrganizationEntitlementEvent =
+  Database["public"]["Tables"]["organization_entitlement_events"]["Row"];
+export type PlatformAdmin =
+  Database["public"]["Tables"]["platform_admins"]["Row"];
+export type PlatformAdminEvent =
+  Database["public"]["Tables"]["platform_admin_events"]["Row"];
 export type OrganizationSalesProfile =
   Database["public"]["Tables"]["organization_sales_profiles"]["Row"];
 export type Lead = Database["public"]["Tables"]["leads"]["Row"];
