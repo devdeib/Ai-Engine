@@ -36,6 +36,7 @@
  *   20261202000001_signup_resend_rate_limits.sql
  *   20261202134220_organization_entitlements.sql
  *   20261202144205_free_access_no_organization_cap.sql
+ *   20261202190000_platform_admin_bootstrap.sql
  *
  * Re-generate (or update manually) whenever the schema changes.
  */
@@ -1300,6 +1301,19 @@ export interface Database {
           p_metadata?: Record<string, unknown>;
         };
         Returns: Record<string, unknown>;
+      };
+      bootstrap_first_platform_admin: {
+        Args: { p_user_id: string };
+        Returns: {
+          ok: boolean;
+          idempotent?: boolean;
+          user_id?: string;
+          event_id?: string | null;
+          error?: {
+            code: string;
+            message: string;
+          };
+        };
       };
       claim_ai_execution_jobs: {
         Args: {
