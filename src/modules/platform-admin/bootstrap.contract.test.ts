@@ -131,6 +131,23 @@ describe("bootstrap_first_platform_admin SQL contract", () => {
   });
 });
 
+describe("PostgreSQL 15 execution harness", () => {
+  const workflow = read(".github/workflows/platform-admin-bootstrap-pg15.yml");
+  const runner = read("supabase/tests/platform_admin_bootstrap/run.sh");
+
+  it("runs the real migration on an ephemeral PostgreSQL 15 service", () => {
+    expect(workflow).toContain("image: postgres:15");
+    expect(workflow).toContain("zeus_bootstrap_test");
+    expect(workflow).toContain("supabase/tests/platform_admin_bootstrap/run.sh");
+    expect(workflow).not.toContain("supabase.co");
+    expect(runner).toContain(
+      "supabase/migrations/20261202190000_platform_admin_bootstrap.sql"
+    );
+    expect(runner).toContain("forced event failure");
+    expect(runner).toContain("pg_locks");
+  });
+});
+
 describe("platform admin application contract", () => {
   it("authorizes only the session user against platform_admins", () => {
     expect(requireSource).toContain('export async function requirePlatformAdmin()');
