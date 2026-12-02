@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
-import { AuthenticationError } from "@/lib/errors";
+import { AuthenticationError, AuthorizationError } from "@/lib/errors";
 import { requirePlatformAdmin } from "@/modules/platform-admin/require-platform-admin";
 
 export const metadata: Metadata = {
@@ -14,7 +14,10 @@ export default async function AdminHomePage() {
     if (error instanceof AuthenticationError) {
       redirect("/login?redirect=/admin");
     }
-    redirect("/admin/bootstrap");
+    if (error instanceof AuthorizationError) {
+      redirect("/admin/bootstrap");
+    }
+    throw error;
   }
 
   return (

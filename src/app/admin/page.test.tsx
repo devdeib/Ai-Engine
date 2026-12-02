@@ -59,4 +59,14 @@ describe("platform admin home", () => {
       "REDIRECT:/login?redirect=/admin"
     );
   });
+
+  it("does not send an unexpected database error to the bootstrap page", async () => {
+    const databaseError = new Error(
+      "relation platform_admins does not exist"
+    );
+    requirePlatformAdmin.mockRejectedValue(databaseError);
+
+    await expect(AdminHomePage()).rejects.toBe(databaseError);
+    expect(redirectMock).not.toHaveBeenCalled();
+  });
 });
