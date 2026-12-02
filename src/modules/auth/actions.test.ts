@@ -28,14 +28,13 @@ vi.mock("@/modules/auth/pending-confirmation-cookie", () => ({
   clearPendingConfirmationEmailCookie: vi.fn(),
 }));
 
-vi.mock("@/modules/auth/resend-rate-limit", async (importOriginal) => {
-  const actual =
-    await importOriginal<typeof import("@/modules/auth/resend-rate-limit")>();
-  return {
-    ...actual,
-    claimSignupResendAttempt: vi.fn(),
-  };
-});
+vi.mock("@/modules/auth/resend-rate-limit", () => ({
+  RESEND_COOLDOWN_SECONDS: 60,
+  RESEND_MAX_ATTEMPTS_15M: 3,
+  RESEND_MAX_ATTEMPTS_60M: 5,
+  claimSignupResendAttempt: vi.fn(),
+  releaseSignupResendAttempt: vi.fn(),
+}));
 
 import { createClient } from "@/lib/supabase/server";
 import { redirect } from "next/navigation";
@@ -58,6 +57,7 @@ import {
 import {
   RESEND_COOLDOWN_SECONDS,
   claimSignupResendAttempt,
+  releaseSignupResendAttempt,
 } from "@/modules/auth/resend-rate-limit";
 
 function form(fields: Record<string, string>): FormData {
@@ -455,6 +455,40 @@ describe("resendSignupConfirmationAction", () => {
 
     await resendSignupConfirmationAction({}, form({}));
     expect(order).toEqual(["claim", "resend"]);
+    expect(releaseSignupResendAttempt).not.toHaveBeenCalled();
+  });
+
+  it("keeps the consumed attempt when Auth returns an error response", async () => {
+    vi.mocked(readPendingConfirmationEmail).mockResolvedValue(
+      "original@example.com"
+    );
+    const resend = vi.fn().mockResolvedValue({
+      data: {},
+      error: { message: "User not found" },
+    });
+    vi.mocked(createClient).mockResolvedValue({
+      auth: { resend },
+    } as never);
+
+    const result = await resendSignupConfirmationAction({}, form({}));
+    expect(result.success).toBe(GENERIC_RESEND_SUCCESS_MESSAGE);
+    expect(releaseSignupResendAttempt).not.toHaveBeenCalled();
+  });
+
+  it("releases the claim when Auth throws unexpectedly after a successful claim", async () => {
+    vi.mocked(readPendingConfirmationEmail).mockResolvedValue(
+      "original@example.com"
+    );
+    vi.mocked(createClient).mockRejectedValue(
+      new Error("upstream timeout email=original@example.com")
+    );
+
+    const result = await resendSignupConfirmationAction({}, form({}));
+    expect(result).toEqual({ error: GENERIC_RESEND_ERROR_MESSAGE });
+    expect(releaseSignupResendAttempt).toHaveBeenCalledWith(
+      "original@example.com"
+    );
+    expect(JSON.stringify(result)).not.toContain("original@example.com");
   });
 
   it("returns a rate-limit message from Supabase without leaking Auth details", async () => {
@@ -497,22 +531,6 @@ describe("resendSignupConfirmationAction", () => {
     expect(JSON.stringify(result)).not.toContain("User not found");
     expect(JSON.stringify(vi.mocked(logger.warn).mock.calls)).not.toContain(
       "original@example.com"
-    );
-  });
-
-  it("returns a safe generic error when Supabase client initialization fails", async () => {
-    vi.mocked(readPendingConfirmationEmail).mockResolvedValue(
-      "original@example.com"
-    );
-    vi.mocked(createClient).mockRejectedValue(
-      new Error("Missing SUPABASE_URL for original@example.com token=abc")
-    );
-
-    const result = await resendSignupConfirmationAction({}, form({}));
-    expect(result).toEqual({ error: GENERIC_RESEND_ERROR_MESSAGE });
-    expect(JSON.stringify(result)).not.toContain("original@example.com");
-    expect(logger.error).toHaveBeenCalledWith(
-      "Signup confirmation resend failed unexpectedly"
     );
   });
 

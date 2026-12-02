@@ -1,11 +1,19 @@
 /**
  * Application-level signup confirmation resend rate limiting.
- * Uses a hashed email identifier and an atomic Postgres claim RPC.
+ *
+ * Attempt accounting:
+ * - claimSignupResendAttempt reserves a slot atomically BEFORE Auth resend.
+ * - Completed Auth responses (including anti-enumeration / provider rate limits)
+ *   keep the consumed attempt so concurrent callers cannot bypass limits.
+ * - Unexpected transport/runtime failures after a successful claim call
+ *   releaseSignupResendAttempt to pop the latest timestamp.
+ *
+ * RPCs are service_role-only; this module uses the admin client narrowly for
+ * claim/release and never for Auth.resend.
  */
 import "server-only";
 import { createHash } from "node:crypto";
-import type { SupabaseClient } from "@supabase/supabase-js";
-import type { Database } from "@/lib/db/types";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { normalizePendingConfirmationEmail } from "@/modules/auth/pending-confirmation-cookie";
 
 export const RESEND_COOLDOWN_SECONDS = 60;
@@ -18,6 +26,7 @@ export type ResendRateLimitReason =
   | "window_15m"
   | "window_60m"
   | "invalid_hash"
+  | "global_limit"
   | "error";
 
 export interface ResendRateLimitDecision {
@@ -49,6 +58,9 @@ export function formatResendRateLimitMessage(
   if (reason === "window_60m") {
     return `You have reached the limit of ${RESEND_MAX_ATTEMPTS_60M} confirmation emails in 60 minutes. Please wait ${wait} second${wait === 1 ? "" : "s"} and try again.`;
   }
+  if (reason === "global_limit") {
+    return `Please wait ${wait} second${wait === 1 ? "" : "s"} before requesting another confirmation email.`;
+  }
   return "Please wait a moment before requesting another confirmation email.";
 }
 
@@ -58,21 +70,35 @@ function asReason(value: unknown): ResendRateLimitReason {
     value === "cooldown" ||
     value === "window_15m" ||
     value === "window_60m" ||
-    value === "invalid_hash"
+    value === "invalid_hash" ||
+    value === "global_limit"
   ) {
     return value;
   }
   return "error";
 }
 
+function parseRpcPayload(data: unknown): Record<string, unknown> | null {
+  if (data == null) return null;
+  if (typeof data === "string") {
+    try {
+      return JSON.parse(data) as Record<string, unknown>;
+    } catch {
+      return null;
+    }
+  }
+  if (typeof data === "object") {
+    return data as Record<string, unknown>;
+  }
+  return null;
+}
+
 export async function claimSignupResendAttempt(
-  supabase: SupabaseClient<Database>,
   email: string
 ): Promise<ResendRateLimitDecision> {
   const emailHash = hashSignupEmailForRateLimit(email);
-  // Cast keeps the call typed against Database while avoiding Supabase's
-  // overloaded rpc() inference treating Args as undefined for jsonb RPCs.
-  const { data, error } = await supabase.rpc(
+  const admin = createAdminClient();
+  const { data, error } = await admin.rpc(
     "claim_signup_resend_attempt" as never,
     { p_email_hash: emailHash } as never
   );
@@ -86,10 +112,15 @@ export async function claimSignupResendAttempt(
     };
   }
 
-  const payload =
-    typeof data === "string"
-      ? (JSON.parse(data) as Record<string, unknown>)
-      : (data as Record<string, unknown>);
+  const payload = parseRpcPayload(data);
+  if (!payload) {
+    return {
+      allowed: false,
+      reason: "error",
+      retryAfterSeconds: RESEND_COOLDOWN_SECONDS,
+      message: formatResendRateLimitMessage("error", RESEND_COOLDOWN_SECONDS),
+    };
+  }
 
   const reason = asReason(payload.reason);
   const allowed = payload.allowed === true && reason === "ok";
@@ -107,4 +138,16 @@ export async function claimSignupResendAttempt(
       ? ""
       : formatResendRateLimitMessage(reason, retryAfterSeconds),
   };
+}
+
+/**
+ * Release the latest reserved attempt after an unexpected failure that occurs
+ * before Auth returns a completed response. Safe to call best-effort.
+ */
+export async function releaseSignupResendAttempt(email: string): Promise<void> {
+  const emailHash = hashSignupEmailForRateLimit(email);
+  const admin = createAdminClient();
+  await admin.rpc("release_signup_resend_attempt" as never, {
+    p_email_hash: emailHash,
+  } as never);
 }

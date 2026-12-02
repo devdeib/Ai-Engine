@@ -1,31 +1,35 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 
 vi.mock("@/lib/env.server", () => ({
+  isProductionRuntime: () => false,
   serverEnv: {
-    SUPABASE_SERVICE_ROLE_KEY: "test-service-role-key-for-cookie-hmac",
+    SUPABASE_SERVICE_ROLE_KEY: "test-service-role-key-must-not-be-used",
+    PENDING_CONFIRMATION_SECRET: "test-pending-confirmation-secret-32chars",
   },
 }));
 
 import {
   createPendingConfirmationCookieValue,
+  getPendingConfirmationSigningSecret,
   normalizePendingConfirmationEmail,
   parsePendingConfirmationCookieValue,
 } from "@/modules/auth/pending-confirmation-cookie";
+import { serverEnv } from "@/lib/env.server";
 
 describe("pending confirmation cookie", () => {
-  const originalSecret = process.env.PENDING_CONFIRMATION_SECRET;
-
   beforeEach(() => {
-    process.env.PENDING_CONFIRMATION_SECRET =
-      "test-pending-confirmation-secret-32chars";
+    // no-op: secret comes from mocked serverEnv
   });
 
   afterEach(() => {
-    if (originalSecret === undefined) {
-      delete process.env.PENDING_CONFIRMATION_SECRET;
-    } else {
-      process.env.PENDING_CONFIRMATION_SECRET = originalSecret;
-    }
+    // no-op
+  });
+
+  it("uses PENDING_CONFIRMATION_SECRET and never the service-role key", () => {
+    const secret = getPendingConfirmationSigningSecret();
+    expect(secret).toBe(serverEnv.PENDING_CONFIRMATION_SECRET);
+    expect(secret).not.toBe(serverEnv.SUPABASE_SERVICE_ROLE_KEY);
+    expect(secret).not.toContain("service-role");
   });
 
   it("normalizes emails for binding", () => {

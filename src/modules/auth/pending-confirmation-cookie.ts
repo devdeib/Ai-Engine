@@ -5,22 +5,30 @@
 import "server-only";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
-import { serverEnv } from "@/lib/env.server";
+import { isProductionRuntime, serverEnv } from "@/lib/env.server";
 
 export const PENDING_CONFIRMATION_COOKIE = "zeus_pending_confirmation";
 export const PENDING_CONFIRMATION_MAX_AGE_SECONDS = 60 * 60 * 24; // 24h
 
 const COOKIE_VERSION = "v1";
 
-function signingSecret(): string {
-  const explicit = process.env.PENDING_CONFIRMATION_SECRET?.trim();
-  if (explicit && explicit.length >= 32) {
+/**
+ * Production requires PENDING_CONFIRMATION_SECRET (validated in env.server).
+ * Non-production may use a dedicated local-only fallback — never the
+ * Supabase service-role key.
+ */
+export function getPendingConfirmationSigningSecret(): string {
+  const explicit = serverEnv.PENDING_CONFIRMATION_SECRET;
+  if (explicit) {
     return explicit;
   }
-  // Purpose-bound derivation so the raw service-role key is never used as the
-  // cookie MAC key itself. Prefer PENDING_CONFIRMATION_SECRET in production.
-  return createHmac("sha256", "zeus-pending-confirmation-v1")
-    .update(serverEnv.SUPABASE_SERVICE_ROLE_KEY)
+  if (isProductionRuntime()) {
+    throw new Error(
+      "PENDING_CONFIRMATION_SECRET is required in production"
+    );
+  }
+  return createHmac("sha256", "zeus-pending-confirmation-local-dev-only")
+    .update("local-dev-cookie-mac")
     .digest("hex");
 }
 
@@ -33,7 +41,7 @@ function base64UrlDecode(value: string): string {
 }
 
 function signPayload(payload: string): string {
-  return createHmac("sha256", signingSecret())
+  return createHmac("sha256", getPendingConfirmationSigningSecret())
     .update(payload)
     .digest("base64url");
 }

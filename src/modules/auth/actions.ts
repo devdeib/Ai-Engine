@@ -34,6 +34,7 @@ import {
 import {
   RESEND_COOLDOWN_SECONDS,
   claimSignupResendAttempt,
+  releaseSignupResendAttempt,
 } from "@/modules/auth/resend-rate-limit";
 
 const signInSchema = z.object({
@@ -163,10 +164,13 @@ export async function resendSignupConfirmationAction(
   }
 
   const emailRedirectTo = `${env.NEXT_PUBLIC_APP_URL}/auth/confirm`;
+  let attemptClaimed = false;
 
   try {
-    const supabase = await createClient();
-    const rateLimit = await claimSignupResendAttempt(supabase, boundEmail);
+    // Reserve the attempt first so concurrent requests cannot bypass limits.
+    // Completed Auth responses keep the consumed attempt. Unexpected failures
+    // after a successful claim release the latest timestamp (see catch).
+    const rateLimit = await claimSignupResendAttempt(boundEmail);
     if (!rateLimit.allowed) {
       logger.warn("Signup confirmation resend application rate-limited", {
         reason: rateLimit.reason,
@@ -176,7 +180,9 @@ export async function resendSignupConfirmationAction(
         retryAfterSeconds: rateLimit.retryAfterSeconds,
       };
     }
+    attemptClaimed = true;
 
+    const supabase = await createClient();
     const { error } = await supabase.auth.resend({
       type: "signup",
       email: boundEmail,
@@ -187,6 +193,7 @@ export async function resendSignupConfirmationAction(
 
     const outcome = resolveResendConfirmationOutcome(error?.message);
     if (outcome.kind === "rate_limited") {
+      // Provider rate-limit is a completed Auth response; keep the attempt.
       logger.warn("Signup confirmation resend rate-limited");
       return {
         error: outcome.message,
@@ -195,7 +202,7 @@ export async function resendSignupConfirmationAction(
     }
 
     if (error) {
-      // Do not log the email or raw Auth payload; keep the response generic.
+      // Anti-enumeration / other Auth errors still consume the attempt.
       logger.warn("Signup confirmation resend returned Auth error", {
         reason: "auth_error",
       });
@@ -206,6 +213,13 @@ export async function resendSignupConfirmationAction(
       retryAfterSeconds: RESEND_COOLDOWN_SECONDS,
     };
   } catch {
+    if (attemptClaimed) {
+      try {
+        await releaseSignupResendAttempt(boundEmail);
+      } catch {
+        logger.warn("Signup confirmation resend attempt release failed");
+      }
+    }
     logger.error("Signup confirmation resend failed unexpectedly");
     return { error: GENERIC_RESEND_ERROR_MESSAGE };
   }

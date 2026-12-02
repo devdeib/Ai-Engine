@@ -238,6 +238,26 @@ export interface Database {
           updated_at?: string;
         };
       };
+      auth_signup_resend_global_guard: {
+        Row: {
+          id: number;
+          window_started_at: string;
+          new_hash_count: number;
+          updated_at: string;
+        };
+        Insert: {
+          id?: number;
+          window_started_at?: string;
+          new_hash_count?: number;
+          updated_at?: string;
+        };
+        Update: {
+          id?: number;
+          window_started_at?: string;
+          new_hash_count?: number;
+          updated_at?: string;
+        };
+      };
       organization_members: {
         Row: {
           id: string;
@@ -1037,6 +1057,13 @@ export interface Database {
           allowed: boolean;
           reason: string;
           retry_after_seconds: number;
+        };
+      };
+      release_signup_resend_attempt: {
+        Args: { p_email_hash: string };
+        Returns: {
+          released: boolean;
+          reason: string;
         };
       };
       claim_ai_execution_jobs: {

@@ -13,15 +13,47 @@
 import "server-only";
 import { z } from "zod";
 
-const serverEnvSchema = z.object({
-  SUPABASE_SERVICE_ROLE_KEY: z
-    .string()
-    .min(1, "SUPABASE_SERVICE_ROLE_KEY is required"),
-});
+function isProductionRuntime(): boolean {
+  return (
+    process.env.NODE_ENV === "production" ||
+    process.env.VERCEL_ENV === "production"
+  );
+}
+
+const serverEnvSchema = z
+  .object({
+    SUPABASE_SERVICE_ROLE_KEY: z
+      .string()
+      .min(1, "SUPABASE_SERVICE_ROLE_KEY is required"),
+    PENDING_CONFIRMATION_SECRET: z.string().optional(),
+  })
+  .superRefine((value, ctx) => {
+    const secret = value.PENDING_CONFIRMATION_SECRET?.trim() ?? "";
+    if (isProductionRuntime()) {
+      if (secret.length < 32) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["PENDING_CONFIRMATION_SECRET"],
+          message:
+            "PENDING_CONFIRMATION_SECRET is required in production (min 32 characters). Do not fall back to SUPABASE_SERVICE_ROLE_KEY.",
+        });
+      }
+      return;
+    }
+    if (secret.length > 0 && secret.length < 32) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["PENDING_CONFIRMATION_SECRET"],
+        message:
+          "PENDING_CONFIRMATION_SECRET must be at least 32 characters when set",
+      });
+    }
+  });
 
 function parseServerEnv() {
   const result = serverEnvSchema.safeParse({
     SUPABASE_SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY,
+    PENDING_CONFIRMATION_SECRET: process.env.PENDING_CONFIRMATION_SECRET,
   });
 
   if (!result.success) {
@@ -31,7 +63,13 @@ function parseServerEnv() {
     );
   }
 
-  return result.data;
+  const pending = result.data.PENDING_CONFIRMATION_SECRET?.trim();
+  return {
+    SUPABASE_SERVICE_ROLE_KEY: result.data.SUPABASE_SERVICE_ROLE_KEY,
+    PENDING_CONFIRMATION_SECRET:
+      pending && pending.length >= 32 ? pending : undefined,
+  };
 }
 
 export const serverEnv = parseServerEnv();
+export { isProductionRuntime };
