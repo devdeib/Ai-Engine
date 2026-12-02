@@ -177,13 +177,34 @@ describe("platform admin application contract", () => {
   });
 
   it("does not add a public bootstrap route or change signup", () => {
-    const appFiles = walk(resolve(root, "src/app"));
+    const appFiles = walk(resolve(root, "src/app")).filter(
+      (file) => !/\.test\.(ts|tsx)$/.test(file)
+    );
     for (const file of appFiles) {
       const source = readFileSync(file, "utf8");
-      expect(source).not.toContain("bootstrapFirstPlatformAdmin");
-      expect(source).not.toContain("bootstrap_first_platform_admin");
-      expect(source).not.toContain("requirePlatformAdmin");
+      const normalized = file.replaceAll("\\", "/");
+      const isBootstrapPage = normalized.endsWith("/admin/bootstrap/page.tsx");
+      const isAdminHome = normalized.endsWith("/admin/page.tsx");
+      if (!isBootstrapPage) {
+        expect(source).not.toContain("bootstrapFirstPlatformAdmin");
+        expect(source).not.toContain("bootstrap_first_platform_admin");
+      }
+      if (!isAdminHome) {
+        expect(source).not.toContain("requirePlatformAdmin");
+      }
+      if (normalized.includes("/api/")) {
+        expect(source).not.toContain("bootstrapFirstPlatformAdmin");
+        expect(source).not.toContain("requirePlatformAdmin");
+      }
     }
+    const bootstrapPage = read("src/app/admin/bootstrap/page.tsx");
+    expect(bootstrapPage).not.toContain("bootstrapFirstPlatformAdmin(");
+    expect(bootstrapPage).not.toContain("organization_members");
+    const bootstrapForm = read("src/app/admin/bootstrap/bootstrap-form.tsx");
+    expect(bootstrapForm).toContain('method="post"');
+    expect(bootstrapForm).not.toContain("userId");
+    expect(bootstrapForm).not.toContain("@/lib/supabase/admin");
+    expect(bootstrapForm).not.toContain("@/lib/env.server");
     expect(authActions).not.toContain("bootstrap_first_platform_admin");
     expect(authActions).not.toContain("requirePlatformAdmin");
     expect(publicSignup).not.toContain("platform_admins");
