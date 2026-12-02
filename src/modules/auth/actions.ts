@@ -10,7 +10,7 @@ import { z } from "zod";
 import { createClient } from "@/lib/supabase/server";
 import { env } from "@/lib/env";
 import { logger } from "@/lib/logger";
-import { isPublicSignupEnabled } from "@/modules/auth/public-signup";
+import { isPublicSignupAllowed } from "@/modules/auth/public-signup";
 import {
   isEmailNotConfirmedAuthError,
 } from "@/modules/auth/email-confirmation";
@@ -85,7 +85,9 @@ export async function signUpAction(
   _prevState: AuthActionResult,
   formData: FormData
 ): Promise<AuthActionResult> {
-  if (!isPublicSignupEnabled()) {
+  // Env + DB registration switches must both be open before Auth.signUp so we
+  // never create an Auth user (or fire handle_new_user) when registration is off.
+  if (!(await isPublicSignupAllowed())) {
     return {
       error: "Public sign-up is disabled. Ask an operator for access.",
     };

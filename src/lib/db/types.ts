@@ -35,6 +35,7 @@
  *   20261201000001_company_onboarding.sql
  *   20261202000001_signup_resend_rate_limits.sql
  *   20261202134220_organization_entitlements.sql
+ *   20261202150000_free_access_no_organization_cap.sql
  *
  * Re-generate (or update manually) whenever the schema changes.
  */
@@ -328,22 +329,20 @@ export interface Database {
       organization_entitlement_pilot_quota: {
         Row: {
           id: number;
-          admitted_count: number;
           public_signup_enabled: boolean;
           updated_at: string;
         };
         Insert: {
           id?: number;
-          admitted_count?: number;
           public_signup_enabled?: boolean;
           updated_at?: string;
         };
         Update: {
           id?: number;
-          admitted_count?: number;
           public_signup_enabled?: boolean;
           updated_at?: string;
         };
+        Relationships: [];
       };
       organization_entitlement_events: {
         Row: {

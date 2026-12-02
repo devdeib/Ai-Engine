@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { LoginForm } from "@/components/auth/login-form";
-import { isPublicSignupEnabled } from "@/modules/auth/public-signup";
+import { isPublicSignupAllowed } from "@/modules/auth/public-signup";
 
 export const metadata: Metadata = {
   title: "Sign In",
@@ -8,7 +8,9 @@ export const metadata: Metadata = {
 
 export const dynamic = "force-dynamic";
 
-export default function LoginPage() {
+export default async function LoginPage() {
+  const showPublicSignup = await isPublicSignupAllowed();
+
   return (
     <div>
       <div className="mb-6 text-center">
@@ -18,7 +20,7 @@ export default function LoginPage() {
         </p>
       </div>
       <LoginForm />
-      {isPublicSignupEnabled() ? (
+      {showPublicSignup ? (
         <p className="mt-6 text-center text-sm text-muted-foreground">
           Don&apos;t have an account?{" "}
           <a

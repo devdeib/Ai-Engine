@@ -13,6 +13,13 @@ const companyOnboarding = readFileSync(
   ),
   "utf8"
 );
+const freeAccess = readFileSync(
+  resolve(
+    process.cwd(),
+    "supabase/migrations/20261202150000_free_access_no_organization_cap.sql"
+  ),
+  "utf8"
+);
 
 /**
  * Organization + owner membership are created once on auth.users INSERT.
@@ -82,6 +89,14 @@ describe("company onboarding migration contract", () => {
   it("does not introduce a second auth.users trigger", () => {
     expect(companyOnboarding).not.toContain("CREATE TRIGGER on_auth_user_created");
     expect(companyOnboarding).toContain("CREATE OR REPLACE FUNCTION public.handle_new_user()");
+  });
+
+  it("later free-access migration auto-grants entitlement on signup", () => {
+    expect(freeAccess).toContain("CREATE OR REPLACE FUNCTION public.handle_new_user()");
+    expect(freeAccess).toContain("INSERT INTO public.organization_entitlements");
+    expect(freeAccess).toContain("'manual_grant'");
+    expect(freeAccess).toContain("auto free access on signup");
+    expect(freeAccess).not.toContain("CREATE TRIGGER on_auth_user_created");
   });
 
   it("does not weaken RLS or drop existing policies", () => {

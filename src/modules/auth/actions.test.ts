@@ -36,7 +36,12 @@ vi.mock("@/modules/auth/resend-rate-limit", () => ({
   releaseSignupResendAttempt: vi.fn(),
 }));
 
+vi.mock("@/lib/supabase/admin", () => ({
+  createAdminClient: vi.fn(),
+}));
+
 import { createClient } from "@/lib/supabase/server";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { redirect } from "next/navigation";
 import { logger } from "@/lib/logger";
 import {
@@ -79,6 +84,20 @@ const validSignup = {
   businessDescription: "Residential brokerage",
 };
 
+function mockPublicSignupDbEnabled(enabled: boolean) {
+  const maybeSingle = vi.fn().mockResolvedValue({
+    data: { public_signup_enabled: enabled },
+    error: null,
+  });
+  vi.mocked(createAdminClient).mockReturnValue({
+    from: vi.fn().mockReturnValue({
+      select: vi.fn().mockReturnValue({
+        eq: vi.fn().mockReturnValue({ maybeSingle }),
+      }),
+    }),
+  } as never);
+}
+
 describe("signUpAction", () => {
   const original = process.env.ALLOW_PUBLIC_SIGNUP;
 
@@ -95,16 +114,30 @@ describe("signUpAction", () => {
     }
   });
 
-  it("rejects public sign-up by default without calling Auth", async () => {
+  it("rejects public sign-up when ALLOW_PUBLIC_SIGNUP is disabled without calling Auth", async () => {
+    mockPublicSignupDbEnabled(true);
     const result = await signUpAction({}, form(validSignup));
     expect(result).toEqual({
       error: "Public sign-up is disabled. Ask an operator for access.",
     });
     expect(createClient).not.toHaveBeenCalled();
+    expect(createAdminClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects public sign-up when the database switch is disabled without calling Auth", async () => {
+    process.env.ALLOW_PUBLIC_SIGNUP = "true";
+    mockPublicSignupDbEnabled(false);
+    const result = await signUpAction({}, form(validSignup));
+    expect(result).toEqual({
+      error: "Public sign-up is disabled. Ask an operator for access.",
+    });
+    expect(createClient).not.toHaveBeenCalled();
+    expect(createAdminClient).toHaveBeenCalled();
   });
 
   it("returns field errors when company name is missing", async () => {
     process.env.ALLOW_PUBLIC_SIGNUP = "true";
+    mockPublicSignupDbEnabled(true);
     const result = await signUpAction(
       {},
       form({ ...validSignup, companyName: "A" })
@@ -113,8 +146,9 @@ describe("signUpAction", () => {
     expect(createClient).not.toHaveBeenCalled();
   });
 
-  it("redirects to the dashboard when Auth returns an immediate session", async () => {
+  it("succeeds when both registration gates are enabled", async () => {
     process.env.ALLOW_PUBLIC_SIGNUP = "true";
+    mockPublicSignupDbEnabled(true);
     const signUp = vi.fn().mockResolvedValue({
       data: {
         user: { id: "user-1", identities: [{ id: "id-1" }] },
@@ -131,10 +165,12 @@ describe("signUpAction", () => {
     );
     expect(setPendingConfirmationEmailCookie).not.toHaveBeenCalled();
     expect(redirect).toHaveBeenCalledWith("/dashboard");
+    expect(signUp).toHaveBeenCalledOnce();
   });
 
   it("binds the signup email before redirecting to check-email", async () => {
     process.env.ALLOW_PUBLIC_SIGNUP = "true";
+    mockPublicSignupDbEnabled(true);
     const signUp = vi.fn().mockResolvedValue({
       data: {
         user: { id: "user-1", identities: [{ id: "id-1" }] },
@@ -157,6 +193,7 @@ describe("signUpAction", () => {
 
   it("forces real_estate industry and ignores client industry / sales-profile fields", async () => {
     process.env.ALLOW_PUBLIC_SIGNUP = "true";
+    mockPublicSignupDbEnabled(true);
     const signUp = vi.fn().mockResolvedValue({
       data: {
         user: { id: "user-1", identities: [{ id: "id-1" }] },
@@ -200,6 +237,7 @@ describe("signUpAction", () => {
 
   it("succeeds without optional city, website, or business description", async () => {
     process.env.ALLOW_PUBLIC_SIGNUP = "true";
+    mockPublicSignupDbEnabled(true);
     const signUp = vi.fn().mockResolvedValue({
       data: {
         user: { id: "user-1", identities: [{ id: "id-1" }] },
@@ -232,6 +270,7 @@ describe("signUpAction", () => {
 
   it("does not reveal an already-registered email address", async () => {
     process.env.ALLOW_PUBLIC_SIGNUP = "true";
+    mockPublicSignupDbEnabled(true);
     const signUp = vi.fn().mockResolvedValue({
       data: { user: null, session: null },
       error: { message: "User already registered" },
@@ -251,8 +290,19 @@ describe("signUpAction", () => {
 });
 
 describe("signInAction", () => {
+  const original = process.env.ALLOW_PUBLIC_SIGNUP;
+
   beforeEach(() => {
     vi.clearAllMocks();
+    delete process.env.ALLOW_PUBLIC_SIGNUP;
+  });
+
+  afterEach(() => {
+    if (original === undefined) {
+      delete process.env.ALLOW_PUBLIC_SIGNUP;
+    } else {
+      process.env.ALLOW_PUBLIC_SIGNUP = original;
+    }
   });
 
   it("signs in with email and password", async () => {
@@ -272,6 +322,24 @@ describe("signInAction", () => {
       email: "pilot@example.com",
       password: "long-enough-password",
     });
+    expect(redirect).toHaveBeenCalledWith("/dashboard");
+  });
+
+  it("does not consult registration gates when signing in", async () => {
+    mockPublicSignupDbEnabled(false);
+    const signInWithPassword = vi.fn().mockResolvedValue({ error: null });
+    vi.mocked(createClient).mockResolvedValue({
+      auth: { signInWithPassword },
+    } as never);
+
+    await expect(
+      signInAction(
+        {},
+        form({ email: "pilot@example.com", password: "long-enough-password" })
+      )
+    ).rejects.toThrow("NEXT_REDIRECT");
+
+    expect(createAdminClient).not.toHaveBeenCalled();
     expect(redirect).toHaveBeenCalledWith("/dashboard");
   });
 
