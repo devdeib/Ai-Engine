@@ -234,6 +234,7 @@ GRANT SELECT, INSERT ON TABLE public.platform_admin_events TO service_role;
 -- 4. INTERNAL HELPERS (not granted to anon/authenticated/service_role)
 -- ---------------------------------------------------------------------------
 
+-- STABLE (not IMMUTABLE): compares p_expires_at against NOW().
 CREATE OR REPLACE FUNCTION public._entitlement_access_still_denied(
   p_status TEXT,
   p_access_source TEXT,
@@ -242,7 +243,7 @@ CREATE OR REPLACE FUNCTION public._entitlement_access_still_denied(
 )
 RETURNS BOOLEAN
 LANGUAGE sql
-IMMUTABLE
+STABLE
 AS $$
   SELECT
     p_org_deleted_at IS NOT NULL
@@ -586,6 +587,15 @@ BEGIN
           'pilot_admit rejected for trial/paid source'
         );
       ELSE
+        -- Public signup must not bypass the switch via mutate(... pilot_admit ...).
+        -- Administrative actors (platform_admin / system / bootstrap) remain allowed.
+        IF p_actor_type = 'signup' AND NOT v_quota.public_signup_enabled THEN
+          RETURN public._entitlement_error(
+            'PUBLIC_SIGNUP_DISABLED',
+            'public signup pilot admission is disabled'
+          );
+        END IF;
+
         -- Slot check uses locked quota + live recount excluding this org if needed.
         SELECT COUNT(*)::INTEGER
         INTO v_count
@@ -886,7 +896,7 @@ BEGIN
   END IF;
 
   IF v_row.access_source = 'pilot_free' THEN
-    -- Idempotent re-admit: still write audit via mutate path under same locks.
+    -- Idempotent re-admit remains safe even when public signup is disabled.
     -- mutate will lock quota again (already held in this TX — nested OK).
     RETURN public.mutate_organization_entitlement(
       p_organization_id,
@@ -898,6 +908,15 @@ BEGIN
       FALSE,
       NULL,
       COALESCE(p_metadata, '{}'::jsonb)
+    );
+  END IF;
+
+  -- Switch check under the same quota lock as admission (prevents races with
+  -- set_public_signup_enabled). Applies only to new admissions.
+  IF NOT v_quota.public_signup_enabled THEN
+    RETURN public._entitlement_error(
+      'PUBLIC_SIGNUP_DISABLED',
+      'public signup pilot admission is disabled'
     );
   END IF;
 
@@ -1049,7 +1068,7 @@ DECLARE
   v_has_entitlement BOOLEAN := FALSE;
   v_already_deleted BOOLEAN := FALSE;
   v_already_banned BOOLEAN := FALSE;
-  v_user_exists BOOLEAN := FALSE;
+  v_is_owner BOOLEAN := FALSE;
   v_event_id UUID;
 BEGIN
   IF p_organization_id IS NULL OR p_user_id IS NULL THEN
@@ -1058,6 +1077,8 @@ BEGIN
       'organization_id and user_id are required'
     );
   END IF;
+
+  -- ---- Validation phase (no mutations) ----
 
   SELECT *
   INTO v_org
@@ -1069,6 +1090,25 @@ BEGIN
     RETURN public._entitlement_error('ORG_NOT_FOUND', 'organization not found');
   END IF;
 
+  IF NOT EXISTS (SELECT 1 FROM auth.users WHERE id = p_user_id) THEN
+    RETURN public._entitlement_error('USER_NOT_FOUND', 'auth user not found');
+  END IF;
+
+  SELECT EXISTS (
+    SELECT 1
+    FROM public.organization_members m
+    WHERE m.organization_id = p_organization_id
+      AND m.user_id = p_user_id
+      AND m.role = 'owner'
+  ) INTO v_is_owner;
+
+  IF NOT v_is_owner THEN
+    RETURN public._entitlement_error(
+      'OWNERSHIP_MISMATCH',
+      'user is not the owner of the organization'
+    );
+  END IF;
+
   SELECT *
   INTO v_ent
   FROM public.organization_entitlements
@@ -1077,7 +1117,7 @@ BEGIN
 
   v_has_entitlement := FOUND;
 
-  -- Refuse cleanup if the org somehow holds a pilot slot.
+  -- Never allow cleanup of an admitted pilot organization.
   IF v_has_entitlement AND v_ent.access_source = 'pilot_free' THEN
     RETURN public._entitlement_error(
       'REJECT',
@@ -1085,32 +1125,24 @@ BEGIN
     );
   END IF;
 
-  IF v_org.deleted_at IS NOT NULL THEN
-    v_already_deleted := TRUE;
-  ELSE
-    UPDATE public.organizations
-    SET deleted_at = NOW(), updated_at = NOW()
-    WHERE id = p_organization_id;
-  END IF;
-
-  SELECT EXISTS (
-    SELECT 1 FROM auth.users WHERE id = p_user_id
-  ) INTO v_user_exists;
-
-  IF NOT v_user_exists THEN
-    RETURN public._entitlement_error('USER_NOT_FOUND', 'auth user not found');
-  END IF;
-
-  -- Ban auth user (Supabase Auth). Idempotent if already banned into the future.
-  IF EXISTS (
+  v_already_deleted := v_org.deleted_at IS NOT NULL;
+  v_already_banned := EXISTS (
     SELECT 1
     FROM auth.users
     WHERE id = p_user_id
       AND banned_until IS NOT NULL
       AND banned_until > NOW()
-  ) THEN
-    v_already_banned := TRUE;
-  ELSE
+  );
+
+  -- ---- Mutation phase (same transaction) ----
+
+  IF NOT v_already_deleted THEN
+    UPDATE public.organizations
+    SET deleted_at = NOW(), updated_at = NOW()
+    WHERE id = p_organization_id;
+  END IF;
+
+  IF NOT v_already_banned THEN
     UPDATE auth.users
     SET banned_until = 'infinity'::timestamptz
     WHERE id = p_user_id;

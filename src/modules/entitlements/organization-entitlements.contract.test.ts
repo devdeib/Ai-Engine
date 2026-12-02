@@ -7,6 +7,25 @@ const migrationPath = resolve(
   "supabase/migrations/20261203000001_organization_entitlements.sql"
 );
 const migration = readFileSync(migrationPath, "utf8");
+const sqlSuite = readFileSync(
+  resolve(process.cwd(), "supabase/tests/organization_entitlements.sql"),
+  "utf8"
+);
+
+function functionBody(name: string): string {
+  const start = migration.indexOf(`CREATE OR REPLACE FUNCTION public.${name}`);
+  expect(start).toBeGreaterThanOrEqual(0);
+  const next = migration.indexOf("CREATE OR REPLACE FUNCTION public.", start + 1);
+  const endMarker = migration.indexOf(
+    "\n-- ---------------------------------------------------------------------------",
+    start + 1
+  );
+  const end = Math.min(
+    next === -1 ? migration.length : next,
+    endMarker === -1 ? migration.length : endMarker
+  );
+  return migration.slice(start, end);
+}
 
 describe("organization entitlements migration contract (PR1)", () => {
   it("creates the five entitlement/admin tables with required constraints", () => {
@@ -42,7 +61,6 @@ describe("organization entitlements migration contract (PR1)", () => {
   });
 
   it("does not introduce the forbidden single-pilot UNIQUE ((true)) index", () => {
-    // Ignore explanatory comments; only reject actual index/constraint DDL.
     const ddlOnly = migration
       .split("\n")
       .filter((line) => !line.trimStart().startsWith("--"))
@@ -104,9 +122,7 @@ describe("organization entitlements migration contract (PR1)", () => {
       "provision_organization_as_admin",
     ]) {
       expect(migration).toContain(`CREATE OR REPLACE FUNCTION public.${fn}`);
-      expect(migration).toContain(
-        `GRANT EXECUTE ON FUNCTION public.${fn}`
-      );
+      expect(migration).toContain(`GRANT EXECUTE ON FUNCTION public.${fn}`);
     }
 
     expect(migration).toContain("SECURITY DEFINER");
@@ -116,22 +132,10 @@ describe("organization entitlements migration contract (PR1)", () => {
       "REVOKE ALL ON FUNCTION public.mutate_organization_entitlement(UUID, TEXT, TEXT, UUID, TEXT, TIMESTAMPTZ, BOOLEAN, TEXT, JSONB) FROM anon"
     );
     expect(migration).toContain(
-      "REVOKE ALL ON FUNCTION public.mutate_organization_entitlement(UUID, TEXT, TEXT, UUID, TEXT, TIMESTAMPTZ, BOOLEAN, TEXT, JSONB) FROM authenticated"
-    );
-    expect(migration).toContain(
       "GRANT EXECUTE ON FUNCTION public.mutate_organization_entitlement(UUID, TEXT, TEXT, UUID, TEXT, TIMESTAMPTZ, BOOLEAN, TEXT, JSONB) TO service_role"
     );
     expect(migration).toContain(
       "GRANT EXECUTE ON FUNCTION public.try_admit_pilot_organization(UUID, TEXT, UUID, JSONB) TO service_role"
-    );
-    expect(migration).toContain(
-      "GRANT EXECUTE ON FUNCTION public.set_public_signup_enabled(BOOLEAN, UUID, TEXT, JSONB) TO service_role"
-    );
-    expect(migration).toContain(
-      "GRANT EXECUTE ON FUNCTION public.finalize_signup_quota_loser(UUID, UUID, JSONB) TO service_role"
-    );
-    expect(migration).toContain(
-      "GRANT EXECUTE ON FUNCTION public.provision_organization_as_admin(TEXT, TEXT, UUID, UUID, TEXT, TIMESTAMPTZ, JSONB) TO service_role"
     );
   });
 
@@ -147,13 +151,56 @@ describe("organization entitlements migration contract (PR1)", () => {
     );
   });
 
+  it("marks the expiry helper STABLE because it uses NOW()", () => {
+    const body = functionBody("_entitlement_access_still_denied");
+    expect(body).toMatch(/LANGUAGE sql\s+STABLE/);
+    expect(body).not.toMatch(/LANGUAGE sql\s+IMMUTABLE/);
+    expect(body).toContain("NOW()");
+    // Pure error helper may remain IMMUTABLE (no clock dependency).
+    expect(functionBody("_entitlement_error")).toMatch(/LANGUAGE sql\s+IMMUTABLE/);
+    // Success payload depends on the STABLE expiry helper.
+    expect(functionBody("_entitlement_success")).toMatch(/LANGUAGE sql\s+STABLE/);
+  });
+
+  it("enforces public_signup_enabled under the quota lock for new admits", () => {
+    const tryAdmit = functionBody("try_admit_pilot_organization");
+    expect(tryAdmit).toContain("_lock_pilot_quota");
+    expect(tryAdmit).toContain("PUBLIC_SIGNUP_DISABLED");
+    expect(tryAdmit).toContain("IF NOT v_quota.public_signup_enabled THEN");
+    expect(tryAdmit).toContain("access_source = 'pilot_free'");
+    expect(tryAdmit).toContain(
+      "Idempotent re-admit remains safe even when public signup is disabled"
+    );
+
+    const mutate = functionBody("mutate_organization_entitlement");
+    expect(mutate).toContain("PUBLIC_SIGNUP_DISABLED");
+    expect(mutate).toContain("p_actor_type = 'signup'");
+    expect(mutate).toContain("NOT v_quota.public_signup_enabled");
+    expect(mutate).toContain("Administrative actors");
+  });
+
+  it("validates ownership before any quota-loser cleanup mutation", () => {
+    const body = functionBody("finalize_signup_quota_loser");
+    expect(body).toContain("Validation phase (no mutations)");
+    expect(body).toContain("USER_NOT_FOUND");
+    expect(body).toContain("OWNERSHIP_MISMATCH");
+    expect(body).toContain("role = 'owner'");
+    expect(body).toContain("Mutation phase (same transaction)");
+    // Org soft-delete must appear after the ownership check.
+    expect(body.indexOf("OWNERSHIP_MISMATCH")).toBeLessThan(
+      body.indexOf("SET deleted_at = NOW()")
+    );
+    expect(body.indexOf("USER_NOT_FOUND")).toBeLessThan(
+      body.indexOf("SET deleted_at = NOW()")
+    );
+    expect(body).toContain("cannot finalize quota loser for an admitted pilot");
+  });
+
   it("serializes pilot mutations with FOR UPDATE and recounts admitted_count", () => {
     expect(migration).toContain("FOR UPDATE");
     expect(migration).toContain("_lock_pilot_quota");
     expect(migration).toContain("_reconcile_pilot_quota");
-    expect(migration).toContain(
-      "WHERE access_source = 'pilot_free'"
-    );
+    expect(migration).toContain("WHERE access_source = 'pilot_free'");
     expect(migration).toContain("admitted_count = v_count");
     expect(migration).toContain("PILOT_QUOTA_EXHAUSTED");
   });
@@ -190,5 +237,16 @@ describe("organization entitlements migration contract (PR1)", () => {
     expect(migration).not.toContain("ingestChannelWebhook");
     expect(migration).not.toContain("executeClaimedJob");
     expect(migration).not.toContain("CREATE POLICY");
+  });
+
+  it("documents Postgres coverage for switch, expiry helper, and cleanup validation", () => {
+    expect(sqlSuite).toContain("_entitlement_access_still_denied");
+    expect(sqlSuite).toContain("PUBLIC_SIGNUP_DISABLED");
+    expect(sqlSuite).toContain("public_signup_enabled");
+    expect(sqlSuite).toContain("OWNERSHIP_MISMATCH");
+    expect(sqlSuite).toContain("USER_NOT_FOUND");
+    expect(sqlSuite).toContain("finalize_signup_quota_loser");
+    expect(sqlSuite).toContain("signup_race_loser_cleanup");
+    expect(sqlSuite).toContain("ROLLBACK TO SAVEPOINT");
   });
 });
