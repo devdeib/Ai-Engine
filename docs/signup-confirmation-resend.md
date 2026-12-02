@@ -5,7 +5,7 @@
 - Cookie: `zeus_pending_confirmation` (HttpOnly, Secure in production, SameSite=Lax)
 - Set on confirmation-required signup, already-registered signup redirect, and unconfirmed sign-in
 - Resend uses the verified cookie email only; client-submitted emails are ignored
-- Production requires `PENDING_CONFIRMATION_SECRET` (min 32 chars). There is no production fallback to `SUPABASE_SERVICE_ROLE_KEY`.
+- Production requires `PENDING_CONFIRMATION_SECRET` (min 32 chars). Detected via `VERCEL_ENV=production` when present; otherwise `NODE_ENV=production`. Vercel Preview (`VERCEL_ENV=preview`) is not treated as production. There is no production fallback to `SUPABASE_SERVICE_ROLE_KEY`.
 
 ## Rate limiting
 

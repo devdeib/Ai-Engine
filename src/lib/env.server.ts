@@ -12,13 +12,12 @@
  */
 import "server-only";
 import { z } from "zod";
+import {
+  isProductionRuntime,
+  isProductionRuntimeFromEnv,
+} from "@/lib/env.runtime";
 
-function isProductionRuntime(): boolean {
-  return (
-    process.env.NODE_ENV === "production" ||
-    process.env.VERCEL_ENV === "production"
-  );
-}
+export { isProductionRuntime, isProductionRuntimeFromEnv };
 
 const serverEnvSchema = z
   .object({
@@ -72,4 +71,3 @@ function parseServerEnv() {
 }
 
 export const serverEnv = parseServerEnv();
-export { isProductionRuntime };

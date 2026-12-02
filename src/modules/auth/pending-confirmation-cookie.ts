@@ -5,7 +5,8 @@
 import "server-only";
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
-import { isProductionRuntime, serverEnv } from "@/lib/env.server";
+import { isProductionRuntime } from "@/lib/env.runtime";
+import { serverEnv } from "@/lib/env.server";
 
 export const PENDING_CONFIRMATION_COOKIE = "zeus_pending_confirmation";
 export const PENDING_CONFIRMATION_MAX_AGE_SECONDS = 60 * 60 * 24; // 24h

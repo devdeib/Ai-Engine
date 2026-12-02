@@ -1,7 +1,11 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 
-vi.mock("@/lib/env.server", () => ({
+vi.mock("@/lib/env.runtime", () => ({
   isProductionRuntime: () => false,
+  isProductionRuntimeFromEnv: () => false,
+}));
+
+vi.mock("@/lib/env.server", () => ({
   serverEnv: {
     SUPABASE_SERVICE_ROLE_KEY: "test-service-role-key-must-not-be-used",
     PENDING_CONFIRMATION_SECRET: "test-pending-confirmation-secret-32chars",
