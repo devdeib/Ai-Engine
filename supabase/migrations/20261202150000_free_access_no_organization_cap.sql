@@ -1000,100 +1000,166 @@ $$;
 -- ---------------------------------------------------------------------------
 -- 9. Data normalization (retain access; drop cap; clear expiry)
 -- ---------------------------------------------------------------------------
+-- End state for every non-deleted organization:
+--   * status = 'suspended' if administratively suspended, else 'active'
+--   * access_source = 'manual_grant'
+--   * expires_at = NULL
+-- Suspension timestamps/reasons are preserved. Soft-deleted orgs are ignored.
+-- Idempotent: safe to re-run from the SQL suite inside a rolled-back TX.
+-- ---------------------------------------------------------------------------
 
--- Ensure every non-deleted org has an entitlement row with free access.
-INSERT INTO public.organization_entitlements (
-  organization_id,
-  status,
-  access_source,
-  notes
-)
-SELECT
-  o.id,
-  'active',
-  'manual_grant',
-  'free-access backfill (no organization cap)'
-FROM public.organizations o
-WHERE o.deleted_at IS NULL
-  AND NOT EXISTS (
-    SELECT 1
-    FROM public.organization_entitlements e
-    WHERE e.organization_id = o.id
-  );
-
--- Normalize existing rows that need correction: keep suspended; restore
--- expired/pending → active; map pilot_free/none → manual_grant; clear expiry.
-WITH before AS (
-  SELECT
-    e.organization_id,
-    e.status AS from_status,
-    e.access_source AS from_access_source,
-    e.expires_at AS from_expires_at
-  FROM public.organization_entitlements e
-  JOIN public.organizations o ON o.id = e.organization_id
-  WHERE o.deleted_at IS NULL
-    AND (
-      e.expires_at IS NOT NULL
-      OR e.access_source IN ('none', 'pilot_free')
-      OR e.status = 'expired'
-      OR (e.status = 'pending' AND e.access_source = 'none')
+CREATE OR REPLACE FUNCTION public._apply_free_access_normalization()
+RETURNS INTEGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_backfill INTEGER := 0;
+  v_updated INTEGER := 0;
+BEGIN
+  -- Backfill missing entitlement rows (active free access) + audit.
+  WITH inserted AS (
+    INSERT INTO public.organization_entitlements (
+      organization_id,
+      status,
+      access_source,
+      notes
     )
-),
-updated AS (
-  UPDATE public.organization_entitlements e
-  SET
-    status = CASE
-      WHEN e.status = 'expired'
-           AND e.access_source IN ('pilot_free', 'manual_grant', 'trial', 'paid')
-        THEN 'active'
-      WHEN e.status = 'pending' AND e.access_source = 'none'
-        THEN 'active'
-      ELSE e.status
-    END,
-    access_source = CASE
-      WHEN e.access_source = 'none' THEN 'manual_grant'
-      WHEN e.access_source = 'pilot_free' THEN 'manual_grant'
-      ELSE e.access_source
-    END,
-    expires_at = NULL,
-    notes = COALESCE(e.notes, 'normalized for free-access phase'),
-    updated_at = NOW()
-  FROM before b
-  WHERE e.organization_id = b.organization_id
-  RETURNING
-    e.organization_id,
-    e.status AS to_status,
-    e.access_source AS to_access_source
-)
-INSERT INTO public.organization_entitlement_events (
-  organization_id,
-  actor_type,
-  actor_user_id,
-  action,
-  from_status,
-  to_status,
-  from_access_source,
-  to_access_source,
-  from_expires_at,
-  to_expires_at,
-  reason,
-  metadata
-)
-SELECT
-  u.organization_id,
-  'system',
-  NULL,
-  'free_access_normalization',
-  b.from_status,
-  u.to_status,
-  b.from_access_source,
-  u.to_access_source,
-  b.from_expires_at,
-  NULL,
-  'remove organization cap; free access phase',
-  jsonb_build_object('migration', '20261202150000_free_access_no_organization_cap')
-FROM updated u
-JOIN before b ON b.organization_id = u.organization_id;
+    SELECT
+      o.id,
+      'active',
+      'manual_grant',
+      'free-access backfill (no organization cap)'
+    FROM public.organizations o
+    WHERE o.deleted_at IS NULL
+      AND NOT EXISTS (
+        SELECT 1
+        FROM public.organization_entitlements e
+        WHERE e.organization_id = o.id
+      )
+    RETURNING organization_id, status, access_source
+  ),
+  audited AS (
+    INSERT INTO public.organization_entitlement_events (
+      organization_id,
+      actor_type,
+      actor_user_id,
+      action,
+      from_status,
+      to_status,
+      from_access_source,
+      to_access_source,
+      from_expires_at,
+      to_expires_at,
+      reason,
+      metadata
+    )
+    SELECT
+      i.organization_id,
+      'system',
+      NULL,
+      'free_access_backfill',
+      NULL,
+      i.status,
+      NULL,
+      i.access_source,
+      NULL,
+      NULL,
+      'free-access backfill (no organization cap)',
+      jsonb_build_object(
+        'migration',
+        '20261202150000_free_access_no_organization_cap'
+      )
+    FROM inserted i
+    RETURNING organization_id
+  )
+  SELECT COUNT(*)::INTEGER INTO v_backfill FROM audited;
+
+  -- Normalize existing rows that are not yet in the free-access end state.
+  -- Keep suspended; promote pending/expired/active variants to active;
+  -- force manual_grant; clear expiry. Do not touch suspension metadata.
+  WITH before AS (
+    SELECT
+      e.organization_id,
+      e.status AS from_status,
+      e.access_source AS from_access_source,
+      e.expires_at AS from_expires_at
+    FROM public.organization_entitlements e
+    JOIN public.organizations o ON o.id = e.organization_id
+    WHERE o.deleted_at IS NULL
+      AND (
+        e.expires_at IS NOT NULL
+        OR e.access_source IS DISTINCT FROM 'manual_grant'
+        OR e.status NOT IN ('active', 'suspended')
+      )
+  ),
+  updated AS (
+    UPDATE public.organization_entitlements e
+    SET
+      status = CASE
+        WHEN e.status = 'suspended' THEN 'suspended'
+        ELSE 'active'
+      END,
+      access_source = 'manual_grant',
+      expires_at = NULL,
+      notes = COALESCE(e.notes, 'normalized for free-access phase'),
+      updated_at = NOW()
+    FROM before b
+    WHERE e.organization_id = b.organization_id
+    RETURNING
+      e.organization_id,
+      e.status AS to_status,
+      e.access_source AS to_access_source,
+      e.expires_at AS to_expires_at
+  ),
+  audited AS (
+    INSERT INTO public.organization_entitlement_events (
+      organization_id,
+      actor_type,
+      actor_user_id,
+      action,
+      from_status,
+      to_status,
+      from_access_source,
+      to_access_source,
+      from_expires_at,
+      to_expires_at,
+      reason,
+      metadata
+    )
+    SELECT
+      u.organization_id,
+      'system',
+      NULL,
+      'free_access_normalization',
+      b.from_status,
+      u.to_status,
+      b.from_access_source,
+      u.to_access_source,
+      b.from_expires_at,
+      u.to_expires_at,
+      'remove organization cap; free access phase',
+      jsonb_build_object(
+        'migration',
+        '20261202150000_free_access_no_organization_cap'
+      )
+    FROM updated u
+    JOIN before b ON b.organization_id = u.organization_id
+    RETURNING organization_id
+  )
+  SELECT COUNT(*)::INTEGER INTO v_updated FROM audited;
+
+  RETURN v_backfill + v_updated;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public._apply_free_access_normalization() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public._apply_free_access_normalization() FROM anon;
+REVOKE ALL ON FUNCTION public._apply_free_access_normalization() FROM authenticated;
+GRANT EXECUTE ON FUNCTION public._apply_free_access_normalization() TO service_role;
+
+SELECT public._apply_free_access_normalization();
 
 -- Keep registration open unless the owner manually disables it later.
 UPDATE public.organization_entitlement_pilot_quota

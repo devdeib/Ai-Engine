@@ -130,10 +130,22 @@ describe("free access corrective migration (no organization cap)", () => {
     expect(provision).toContain("expires_at_ignored");
   });
 
-  it("normalizes existing orgs to retain free access", () => {
-    expect(freeAccessMigration).toContain("free-access backfill");
-    expect(freeAccessMigration).toContain("free_access_normalization");
-    expect(freeAccessMigration).toContain("expires_at = NULL");
+  it("normalizes every non-deleted org to active/manual_grant unless suspended", () => {
+    const normalize = functionBody(
+      freeAccessMigration,
+      "_apply_free_access_normalization"
+    );
+    expect(normalize).toContain("free-access backfill");
+    expect(normalize).toContain("free_access_backfill");
+    expect(normalize).toContain("free_access_normalization");
+    expect(normalize).toContain("expires_at = NULL");
+    expect(normalize).toContain("WHEN e.status = 'suspended' THEN 'suspended'");
+    expect(normalize).toContain("ELSE 'active'");
+    expect(normalize).toContain("access_source = 'manual_grant'");
+    expect(normalize).toContain("e.status NOT IN ('active', 'suspended')");
+    // Suspension metadata must not be cleared by normalization.
+    expect(normalize).not.toContain("suspended_at = NULL");
+    expect(normalize).not.toContain("suspended_reason = NULL");
   });
 
   it("does not wire enforcement call sites or billing", () => {
@@ -148,7 +160,7 @@ describe("free access SQL suite documentation", () => {
   it("covers registration switch, unlimited admits, and suspend without quota", () => {
     expect(sqlSuite).toContain("20261202150000_free_access_no_organization_cap");
     expect(sqlSuite).toContain("PUBLIC_SIGNUP_DISABLED");
-    expect(sqlSuite).toContain("no organization-count limit");
+    expect(sqlSuite).toContain("Unlimited free admits (no organization-count cap)");
     expect(sqlSuite).toContain("EXPIRATION_DISABLED");
     expect(sqlSuite).toContain("QUOTA_DISABLED");
     expect(sqlSuite).not.toContain("PILOT_QUOTA_EXHAUSTED");
@@ -157,8 +169,22 @@ describe("free access SQL suite documentation", () => {
 
   it("fails the suite with RAISE EXCEPTION on incorrect outcomes", () => {
     expect(sqlSuite).toContain("RAISE EXCEPTION");
-    expect(sqlSuite).toContain("expected 3 active free orgs");
+    expect(sqlSuite).toContain("expected 3 active free orgs without expiry");
     expect(sqlSuite).toContain("expected PUBLIC_SIGNUP_DISABLED");
     expect(sqlSuite).toContain("expected QUOTA_DISABLED from finalize");
+    expect(sqlSuite).toContain("expired/none normalize failed");
+    expect(sqlSuite).toContain("suspended normalize failed");
+    expect(sqlSuite).toContain("pending/none normalize failed");
+    expect(sqlSuite).toContain(
+      "finalize_signup_quota_loser must not soft-delete organizations"
+    );
+  });
+
+  it("uses a valid data-modifying CTE for the Free D fixture", () => {
+    expect(sqlSuite).toContain("WITH inserted AS (");
+    expect(sqlSuite).toContain("SELECT 'd', id FROM inserted");
+    expect(sqlSuite).not.toMatch(
+      /FROM\s*\(\s*INSERT\s+INTO\s+public\.organizations/i
+    );
   });
 });
