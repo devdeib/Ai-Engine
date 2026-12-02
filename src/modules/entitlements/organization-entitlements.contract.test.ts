@@ -320,4 +320,18 @@ describe("organization entitlements migration contract (PR1)", () => {
       "does NOT run true multi-session concurrency tests"
     );
   });
+
+  it("hardens the SQL suite for shared-production execution safety", () => {
+    expect(sqlSuite).toContain("BEGIN;");
+    expect(sqlSuite).toContain("ROLLBACK;");
+    expect(sqlSuite).toContain("SET LOCAL lock_timeout");
+    expect(sqlSuite).toContain("_ent_run");
+    expect(sqlSuite).toContain("@example.invalid");
+    expect(sqlSuite).toContain("existing pilot_free entitlement");
+    expect(sqlSuite).toContain("Trigger stays ENABLED");
+    expect(sqlSuite).not.toContain("DISABLE TRIGGER");
+    expect(sqlSuite).not.toContain("ENABLE TRIGGER");
+    expect(sqlSuite).toContain("_ent_quota_snapshot");
+    expect(sqlSuite).toContain("Do NOT execute statement-by-statement");
+  });
 });

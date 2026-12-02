@@ -1,27 +1,81 @@
--- Manual / CI Postgres suite for organization entitlement RPCs (PR1).
--- Requires migration 20261203000001_organization_entitlements.sql applied.
--- Run as a superuser / postgres role. Wrap in a transaction and ROLLBACK.
+-- =============================================================================
+-- Manual / CI Postgres suite for organization entitlement RPCs (PR1)
+-- =============================================================================
+-- Requires migration 20261203000001_organization_entitlements.sql ALREADY applied.
 --
--- Covers:
---   1) expiry helper + STABLE volatility
---   2) public_signup_enabled blocks new admits
---   3) idempotent re-admit while signup disabled
---   4) switch check under the quota lock (same-transaction observation)
---   5) missing Auth user does not soft-delete org
---   6) non-owner cannot trigger cleanup
---   7) owner+org cleanup succeeds
---   8) cleanup RPC + audit roll back atomically via SAVEPOINT
---   9) quota-first lock order shared by try_admit + finalize
---  10) pilot_admit / try_admit rejected for soft-deleted orgs
---  11) finalize rejects existing pilot_free organizations
+-- PRODUCTION SAFETY (zeus-production approved run)
+-- -----------------------------------------------
+-- * Entire script MUST run inside ONE transaction ending in ROLLBACK.
+-- * Do NOT execute statement-by-statement (auto-commit would persist writes).
+-- * Do NOT omit the final ROLLBACK.
+-- * Creates only uniquely tagged fixture rows (slug/email contain run_id).
+-- * Never targets pre-existing organization or auth.users rows by id/email.
+-- * Does NOT DISABLE/ENABLE triggers on auth.users (avoids AccessExclusiveLock
+--   on auth.users). handle_new_user may create extra fixture orgs; they roll back.
+-- * Mutates the shared pilot quota singleton (id=1) only inside this TX; ROLLBACK
+--   restores it. While the TX is open, quota-affecting RPCs hold FOR UPDATE locks
+--   on that singleton — keep the window short / low-traffic.
+-- * Aborts if any pilot_free entitlements already exist (refuses to compete with
+--   or displace real pilots).
 --
 -- LIMITATION: This suite does NOT run true multi-session concurrency tests.
--- Same-transaction lock/switch simulations are correctness checks only and
--- must not be described as concurrent integration coverage.
+-- Same-transaction lock/switch simulations are correctness checks only.
 --
 -- This file is NOT executed by Vitest in the Cloud Agent environment.
+-- =============================================================================
 
 BEGIN;
+
+-- Fail fast rather than block production writers indefinitely.
+SET LOCAL lock_timeout = '5s';
+SET LOCAL statement_timeout = '60s';
+SET LOCAL idle_in_transaction_session_timeout = '120s';
+
+-- ---------------------------------------------------------------------------
+-- Preflight: schema present + empty pilot quota
+-- ---------------------------------------------------------------------------
+
+DO $$
+BEGIN
+  IF to_regclass('public.organization_entitlements') IS NULL
+     OR to_regclass('public.organization_entitlement_pilot_quota') IS NULL
+     OR to_regclass('public.organization_entitlement_events') IS NULL
+     OR to_regclass('public.platform_admins') IS NULL
+     OR to_regclass('public.platform_admin_events') IS NULL THEN
+    RAISE EXCEPTION
+      'PR1 entitlement migration is not applied; aborting without changes';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM public.organization_entitlement_pilot_quota WHERE id = 1
+  ) THEN
+    RAISE EXCEPTION 'pilot quota singleton missing; aborting';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1
+    FROM public.organization_entitlements
+    WHERE access_source = 'pilot_free'
+  ) THEN
+    RAISE EXCEPTION
+      'Refusing to run: existing pilot_free entitlement(s) present. Clear/wait until admitted_count=0 before running this suite against shared production.';
+  END IF;
+END;
+$$;
+
+-- Snapshot shared quota for operator visibility (restored by ROLLBACK).
+CREATE TEMP TABLE _ent_quota_snapshot AS
+SELECT id, admitted_count, public_signup_enabled, updated_at
+FROM public.organization_entitlement_pilot_quota
+WHERE id = 1;
+
+SELECT * FROM _ent_quota_snapshot;
+
+-- Unique run tag so fixture rows never collide with real data.
+CREATE TEMP TABLE _ent_run AS
+SELECT
+  replace(gen_random_uuid()::text, '-', '') AS run_id,
+  ('ent-test-' || replace(gen_random_uuid()::text, '-', '')) AS email_ns;
 
 -- ---------------------------------------------------------------------------
 -- 1. Expiry helper volatility + time-dependent behaviour
@@ -62,7 +116,7 @@ SELECT public._entitlement_access_still_denied(
 ) AS no_expiry_allowed; -- false
 
 -- ---------------------------------------------------------------------------
--- Fixtures: orgs + pending entitlements
+-- Fixtures: uniquely tagged orgs + pending entitlements
 -- ---------------------------------------------------------------------------
 
 CREATE TEMP TABLE _ent_test_orgs (
@@ -70,14 +124,35 @@ CREATE TEMP TABLE _ent_test_orgs (
   org_id UUID NOT NULL
 );
 
-WITH ins AS (
+WITH run AS (
+  SELECT run_id FROM _ent_run
+),
+ins AS (
   INSERT INTO public.organizations (name, slug)
-  VALUES
-    ('Ent Test A', 'ent-test-a-' || substr(gen_random_uuid()::text, 1, 8)),
-    ('Ent Test B', 'ent-test-b-' || substr(gen_random_uuid()::text, 1, 8)),
-    ('Ent Test C', 'ent-test-c-' || substr(gen_random_uuid()::text, 1, 8)),
-    ('Ent Test D', 'ent-test-d-' || substr(gen_random_uuid()::text, 1, 8)),
-    ('Ent Cleanup', 'ent-cleanup-' || substr(gen_random_uuid()::text, 1, 8))
+  SELECT *
+  FROM (
+    VALUES
+      (
+        'Ent Test A ' || (SELECT run_id FROM run),
+        'ent-test-a-' || (SELECT run_id FROM run)
+      ),
+      (
+        'Ent Test B ' || (SELECT run_id FROM run),
+        'ent-test-b-' || (SELECT run_id FROM run)
+      ),
+      (
+        'Ent Test C ' || (SELECT run_id FROM run),
+        'ent-test-c-' || (SELECT run_id FROM run)
+      ),
+      (
+        'Ent Test D ' || (SELECT run_id FROM run),
+        'ent-test-d-' || (SELECT run_id FROM run)
+      ),
+      (
+        'Ent Cleanup ' || (SELECT run_id FROM run),
+        'ent-cleanup-' || (SELECT run_id FROM run)
+      )
+  ) AS v(name, slug)
   RETURNING id, slug
 )
 INSERT INTO _ent_test_orgs (label, org_id)
@@ -91,6 +166,24 @@ SELECT
   END,
   id
 FROM ins;
+
+-- Guard: every fixture org slug must contain this run_id (never a pre-existing row).
+DO $$
+DECLARE
+  v_run TEXT;
+  v_bad INT;
+BEGIN
+  SELECT run_id INTO v_run FROM _ent_run;
+  SELECT COUNT(*) INTO v_bad
+  FROM _ent_test_orgs t
+  JOIN public.organizations o ON o.id = t.org_id
+  WHERE o.slug NOT LIKE '%' || v_run || '%';
+
+  IF v_bad > 0 THEN
+    RAISE EXCEPTION 'Fixture org slug missing run_id; aborting';
+  END IF;
+END;
+$$;
 
 SELECT public.mutate_organization_entitlement(org_id, 'provision_pending', 'system')
 FROM _ent_test_orgs
@@ -126,7 +219,7 @@ SELECT public.mutate_organization_entitlement(
   'platform_admin'
 ) AS revoke_b_for_switch_test;
 
-SELECT public.set_public_signup_enabled(false, NULL, 'test disable')
+SELECT public.set_public_signup_enabled(false, NULL, 'ent-test disable ' || (SELECT run_id FROM _ent_run))
   AS force_disable_signup;
 
 SELECT public.try_admit_pilot_organization(
@@ -164,7 +257,7 @@ SELECT public.mutate_organization_entitlement(
   'platform_admin'
 ) AS revoke_c_again;
 
-SELECT public.set_public_signup_enabled(true, NULL, 'reopen for lock sim')
+SELECT public.set_public_signup_enabled(true, NULL, 'ent-test reopen ' || (SELECT run_id FROM _ent_run))
   AS reopen_signup;
 
 -- Hold the quota lock, flip the switch off, then attempt admit in-lock.
@@ -246,8 +339,8 @@ SELECT public.mutate_organization_entitlement(
 
 -- ---------------------------------------------------------------------------
 -- 5–8. finalize_signup_quota_loser validation + transactional cleanup
---     Requires auth.users rows. Inserts temporarily disable the signup
---     trigger so handle_new_user does not create extra orgs.
+--     Inserts uniquely tagged auth.users WITHOUT disabling triggers.
+--     handle_new_user may create extra orgs/memberships; they roll back with TX.
 -- ---------------------------------------------------------------------------
 
 CREATE TEMP TABLE _ent_test_users (
@@ -260,23 +353,21 @@ DECLARE
   v_owner UUID := gen_random_uuid();
   v_other UUID := gen_random_uuid();
   v_missing UUID := gen_random_uuid();
-  v_trig_name TEXT;
+  v_ns TEXT;
+  v_owner_email TEXT;
+  v_other_email TEXT;
 BEGIN
-  SELECT t.tgname
-  INTO v_trig_name
-  FROM pg_trigger t
-  JOIN pg_class c ON c.oid = t.tgrelid
-  JOIN pg_namespace n ON n.oid = c.relnamespace
-  WHERE n.nspname = 'auth'
-    AND c.relname = 'users'
-    AND NOT t.tgisinternal
-    AND pg_get_triggerdef(t.oid) ILIKE '%handle_new_user%'
-  LIMIT 1;
+  SELECT email_ns INTO v_ns FROM _ent_run;
+  v_owner_email := 'owner-' || v_ns || '@example.invalid';
+  v_other_email := 'other-' || v_ns || '@example.invalid';
 
-  IF v_trig_name IS NOT NULL THEN
-    EXECUTE format('ALTER TABLE auth.users DISABLE TRIGGER %I', v_trig_name);
+  IF EXISTS (
+    SELECT 1 FROM auth.users WHERE email IN (v_owner_email, v_other_email)
+  ) THEN
+    RAISE EXCEPTION 'Fixture auth email already exists; aborting';
   END IF;
 
+  -- Trigger stays ENABLED on purpose (no AccessExclusiveLock on auth.users).
   INSERT INTO auth.users (
     id,
     instance_id,
@@ -296,39 +387,36 @@ BEGIN
       '00000000-0000-0000-0000-000000000000',
       'authenticated',
       'authenticated',
-      'owner-ent-test@example.com',
+      v_owner_email,
       crypt('test-password', gen_salt('bf')),
       NOW(),
       NOW(),
       NOW(),
       '{}'::jsonb,
-      '{}'::jsonb
+      jsonb_build_object('ent_test_run', (SELECT run_id FROM _ent_run))
     ),
     (
       v_other,
       '00000000-0000-0000-0000-000000000000',
       'authenticated',
       'authenticated',
-      'other-ent-test@example.com',
+      v_other_email,
       crypt('test-password', gen_salt('bf')),
       NOW(),
       NOW(),
       NOW(),
       '{}'::jsonb,
-      '{}'::jsonb
+      jsonb_build_object('ent_test_run', (SELECT run_id FROM _ent_run))
     );
 
   INSERT INTO _ent_test_users (label, user_id) VALUES
     ('owner', v_owner),
     ('other', v_other),
     ('missing', v_missing);
-
-  IF v_trig_name IS NOT NULL THEN
-    EXECUTE format('ALTER TABLE auth.users ENABLE TRIGGER %I', v_trig_name);
-  END IF;
 END;
 $$;
 
+-- Attach fixture users only to the fixture cleanup org (never a pre-existing org).
 INSERT INTO public.organization_members (
   organization_id,
   user_id,
@@ -436,8 +524,11 @@ WHERE organization_id = (SELECT org_id FROM _ent_test_orgs WHERE label = 'cleanu
 -- 10. Soft-deleted organizations cannot be pilot-admitted
 --     Regression: direct mutate(... 'pilot_admit' ...) must re-read deleted_at
 --     under FOR UPDATE AFTER acquiring the quota lock (not a stale pre-lock read).
-SELECT public.set_public_signup_enabled(true, NULL, 'enable for soft-delete admit tests')
-  AS enable_signup_for_deleted_tests;
+SELECT public.set_public_signup_enabled(
+  true,
+  NULL,
+  'ent-test enable soft-delete ' || (SELECT run_id FROM _ent_run)
+) AS enable_signup_for_deleted_tests;
 
 UPDATE public.organizations
 SET deleted_at = NOW(), updated_at = NOW()
@@ -471,7 +562,7 @@ FROM (
 -- expect: quota_lock_pos > 0, org_pos > quota_lock_pos, org_for_update_rel > 0,
 --         org_deleted_pos > org_pos
 
--- Restore org d for any later checks (still inside outer TX)
+-- Restore fixture org d only (still inside outer TX)
 UPDATE public.organizations
 SET deleted_at = NULL, updated_at = NOW()
 WHERE id = (SELECT org_id FROM _ent_test_orgs WHERE label = 'd');
@@ -501,4 +592,28 @@ SELECT public.finalize_signup_quota_loser(
   (SELECT user_id FROM _ent_test_users WHERE label = 'owner')
 ) ->> 'idempotent' AS cleanup_idempotent; -- true
 
+-- ---------------------------------------------------------------------------
+-- Post-checks before ROLLBACK (operator confirmation)
+-- ---------------------------------------------------------------------------
+
+SELECT
+  (SELECT COUNT(*) FROM public.organizations o
+     JOIN _ent_test_orgs t ON t.org_id = o.id) AS fixture_orgs_in_tx,
+  (SELECT admitted_count FROM public.organization_entitlement_pilot_quota WHERE id = 1)
+    AS quota_count_before_rollback,
+  (SELECT public_signup_enabled FROM public.organization_entitlement_pilot_quota WHERE id = 1)
+    AS signup_enabled_before_rollback,
+  (SELECT admitted_count FROM _ent_quota_snapshot) AS quota_count_snapshot,
+  (SELECT public_signup_enabled FROM _ent_quota_snapshot) AS signup_enabled_snapshot;
+
+-- CRITICAL: discard every write from this session.
 ROLLBACK;
+
+-- Optional verification in a NEW autocommit query after the script:
+--   SELECT admitted_count, public_signup_enabled
+--   FROM public.organization_entitlement_pilot_quota WHERE id = 1;
+-- Expect values equal to the pre-run snapshot.
+--   SELECT COUNT(*) FROM public.organizations WHERE slug LIKE 'ent-test-%' OR slug LIKE 'ent-cleanup-%';
+-- Expect 0 leftover fixture orgs.
+--   SELECT COUNT(*) FROM auth.users WHERE email LIKE '%@example.invalid';
+-- Expect 0 leftover fixture users.
