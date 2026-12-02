@@ -24,9 +24,17 @@ import {
 } from "@/modules/auth/signup-schema";
 import {
   GENERIC_RESEND_ERROR_MESSAGE,
-  resendConfirmationSchema,
+  MISSING_PENDING_CONFIRMATION_EMAIL_MESSAGE,
   resolveResendConfirmationOutcome,
 } from "@/modules/auth/resend-confirmation";
+import {
+  readPendingConfirmationEmail,
+  setPendingConfirmationEmailCookie,
+} from "@/modules/auth/pending-confirmation-cookie";
+import {
+  RESEND_COOLDOWN_SECONDS,
+  claimSignupResendAttempt,
+} from "@/modules/auth/resend-rate-limit";
 
 const signInSchema = z.object({
   email: z.string().email("Invalid email address"),
@@ -37,6 +45,7 @@ export interface AuthActionResult {
   error?: string;
   success?: string;
   fieldErrors?: Record<string, string[]>;
+  retryAfterSeconds?: number;
 }
 
 export async function signInAction(
@@ -61,9 +70,10 @@ export async function signInAction(
 
   if (error) {
     if (isEmailNotConfirmedAuthError(error.message)) {
+      await setPendingConfirmationEmailCookie(parsed.data.email);
       redirect("/auth/check-email");
     }
-    logger.warn("Sign-in failed", { email: parsed.data.email });
+    logger.warn("Sign-in failed");
     return { error: "Invalid email or password" };
   }
 
@@ -112,6 +122,7 @@ export async function signUpAction(
   if (error) {
     // Do not reveal whether the address is already registered.
     if (isSignUpAlreadyRegisteredMessage(error.message)) {
+      await setPendingConfirmationEmailCookie(parsed.data.email);
       redirect("/auth/check-email");
     }
     logger.error("Sign-up failed", { error: error.message });
@@ -124,6 +135,7 @@ export async function signUpAction(
   });
 
   if (outcome.kind === "confirmation_required") {
+    await setPendingConfirmationEmailCookie(parsed.data.email);
     redirect("/auth/check-email");
   }
 
@@ -137,28 +149,37 @@ export async function signOutAction(): Promise<void> {
 }
 
 /**
- * Request a fresh signup confirmation email.
+ * Request a fresh signup confirmation email for the cookie-bound address only.
  * Does not create accounts, mutate metadata, or reveal whether the address exists.
  */
 export async function resendSignupConfirmationAction(
   _prevState: AuthActionResult,
-  formData: FormData
+  _formData: FormData
 ): Promise<AuthActionResult> {
-  const parsed = resendConfirmationSchema.safeParse({
-    email: formData.get("email") ?? "",
-  });
-
-  if (!parsed.success) {
-    return { fieldErrors: parsed.error.flatten().fieldErrors };
+  // Ignore any client-submitted email. The signed cookie is authoritative.
+  const boundEmail = await readPendingConfirmationEmail();
+  if (!boundEmail) {
+    return { error: MISSING_PENDING_CONFIRMATION_EMAIL_MESSAGE };
   }
 
   const emailRedirectTo = `${env.NEXT_PUBLIC_APP_URL}/auth/confirm`;
 
   try {
     const supabase = await createClient();
+    const rateLimit = await claimSignupResendAttempt(supabase, boundEmail);
+    if (!rateLimit.allowed) {
+      logger.warn("Signup confirmation resend application rate-limited", {
+        reason: rateLimit.reason,
+      });
+      return {
+        error: rateLimit.message,
+        retryAfterSeconds: rateLimit.retryAfterSeconds,
+      };
+    }
+
     const { error } = await supabase.auth.resend({
       type: "signup",
-      email: parsed.data.email,
+      email: boundEmail,
       options: {
         emailRedirectTo,
       },
@@ -167,7 +188,10 @@ export async function resendSignupConfirmationAction(
     const outcome = resolveResendConfirmationOutcome(error?.message);
     if (outcome.kind === "rate_limited") {
       logger.warn("Signup confirmation resend rate-limited");
-      return { error: outcome.message };
+      return {
+        error: outcome.message,
+        retryAfterSeconds: RESEND_COOLDOWN_SECONDS,
+      };
     }
 
     if (error) {
@@ -177,7 +201,10 @@ export async function resendSignupConfirmationAction(
       });
     }
 
-    return { success: outcome.message };
+    return {
+      success: outcome.message,
+      retryAfterSeconds: RESEND_COOLDOWN_SECONDS,
+    };
   } catch {
     logger.error("Signup confirmation resend failed unexpectedly");
     return { error: GENERIC_RESEND_ERROR_MESSAGE };

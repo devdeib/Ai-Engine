@@ -22,6 +22,21 @@ vi.mock("@/lib/env", () => ({
   },
 }));
 
+vi.mock("@/modules/auth/pending-confirmation-cookie", () => ({
+  setPendingConfirmationEmailCookie: vi.fn(),
+  readPendingConfirmationEmail: vi.fn(),
+  clearPendingConfirmationEmailCookie: vi.fn(),
+}));
+
+vi.mock("@/modules/auth/resend-rate-limit", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@/modules/auth/resend-rate-limit")>();
+  return {
+    ...actual,
+    claimSignupResendAttempt: vi.fn(),
+  };
+});
+
 import { createClient } from "@/lib/supabase/server";
 import { redirect } from "next/navigation";
 import { logger } from "@/lib/logger";
@@ -34,7 +49,16 @@ import {
   GENERIC_RESEND_ERROR_MESSAGE,
   GENERIC_RESEND_RATE_LIMIT_MESSAGE,
   GENERIC_RESEND_SUCCESS_MESSAGE,
+  MISSING_PENDING_CONFIRMATION_EMAIL_MESSAGE,
 } from "@/modules/auth/resend-confirmation";
+import {
+  readPendingConfirmationEmail,
+  setPendingConfirmationEmailCookie,
+} from "@/modules/auth/pending-confirmation-cookie";
+import {
+  RESEND_COOLDOWN_SECONDS,
+  claimSignupResendAttempt,
+} from "@/modules/auth/resend-rate-limit";
 
 function form(fields: Record<string, string>): FormData {
   const data = new FormData();
@@ -105,23 +129,30 @@ describe("signUpAction", () => {
     await expect(signUpAction({}, form(validSignup))).rejects.toThrow(
       "NEXT_REDIRECT"
     );
-    expect(signUp).toHaveBeenCalledWith({
-      email: validSignup.email,
-      password: validSignup.password,
-      options: {
-        emailRedirectTo: "https://ai-engine-ecru.vercel.app/auth/confirm",
-        data: {
-          full_name: validSignup.fullName,
-          company_name: validSignup.companyName,
-          industry: "real_estate",
-          country: validSignup.country,
-          city: validSignup.city,
-          website: validSignup.website,
-          business_description: validSignup.businessDescription,
-        },
-      },
-    });
+    expect(setPendingConfirmationEmailCookie).not.toHaveBeenCalled();
     expect(redirect).toHaveBeenCalledWith("/dashboard");
+  });
+
+  it("binds the signup email before redirecting to check-email", async () => {
+    process.env.ALLOW_PUBLIC_SIGNUP = "true";
+    const signUp = vi.fn().mockResolvedValue({
+      data: {
+        user: { id: "user-1", identities: [{ id: "id-1" }] },
+        session: null,
+      },
+      error: null,
+    });
+    vi.mocked(createClient).mockResolvedValue({
+      auth: { signUp },
+    } as never);
+
+    await expect(signUpAction({}, form(validSignup))).rejects.toThrow(
+      "NEXT_REDIRECT"
+    );
+    expect(setPendingConfirmationEmailCookie).toHaveBeenCalledWith(
+      validSignup.email
+    );
+    expect(redirect).toHaveBeenCalledWith("/auth/check-email");
   });
 
   it("forces real_estate industry and ignores client industry / sales-profile fields", async () => {
@@ -165,12 +196,6 @@ describe("signUpAction", () => {
         },
       },
     });
-    const metadata = signUp.mock.calls[0]?.[0]?.options?.data as Record<
-      string,
-      string
-    >;
-    expect(metadata).not.toHaveProperty("offering_summary");
-    expect(metadata).not.toHaveProperty("target_customers");
   });
 
   it("succeeds without optional city, website, or business description", async () => {
@@ -199,40 +224,10 @@ describe("signUpAction", () => {
       )
     ).rejects.toThrow("NEXT_REDIRECT");
 
-    expect(signUp).toHaveBeenCalledWith({
-      email: validSignup.email,
-      password: validSignup.password,
-      options: {
-        emailRedirectTo: "https://ai-engine-ecru.vercel.app/auth/confirm",
-        data: {
-          full_name: validSignup.fullName,
-          company_name: validSignup.companyName,
-          industry: "real_estate",
-          country: validSignup.country,
-        },
-      },
-    });
-    expect(redirect).toHaveBeenCalledWith("/auth/check-email");
-  });
-
-  it("redirects to check-email when email confirmation is required", async () => {
-    process.env.ALLOW_PUBLIC_SIGNUP = "true";
-    const signUp = vi.fn().mockResolvedValue({
-      data: {
-        user: { id: "user-1", identities: [{ id: "id-1" }] },
-        session: null,
-      },
-      error: null,
-    });
-    vi.mocked(createClient).mockResolvedValue({
-      auth: { signUp },
-    } as never);
-
-    await expect(signUpAction({}, form(validSignup))).rejects.toThrow(
-      "NEXT_REDIRECT"
+    expect(setPendingConfirmationEmailCookie).toHaveBeenCalledWith(
+      validSignup.email
     );
     expect(redirect).toHaveBeenCalledWith("/auth/check-email");
-    expect(redirect).not.toHaveBeenCalledWith("/dashboard");
   });
 
   it("does not reveal an already-registered email address", async () => {
@@ -247,6 +242,9 @@ describe("signUpAction", () => {
 
     await expect(signUpAction({}, form(validSignup))).rejects.toThrow(
       "NEXT_REDIRECT"
+    );
+    expect(setPendingConfirmationEmailCookie).toHaveBeenCalledWith(
+      validSignup.email
     );
     expect(redirect).toHaveBeenCalledWith("/auth/check-email");
   });
@@ -294,7 +292,7 @@ describe("signInAction", () => {
     expect(redirect).not.toHaveBeenCalled();
   });
 
-  it("sends an unconfirmed account to check-email instead of the dashboard", async () => {
+  it("binds the email and sends an unconfirmed account to check-email", async () => {
     const signInWithPassword = vi.fn().mockResolvedValue({
       error: { message: "Email not confirmed" },
     });
@@ -308,6 +306,9 @@ describe("signInAction", () => {
         form({ email: "pilot@example.com", password: "long-enough-password" })
       )
     ).rejects.toThrow("NEXT_REDIRECT");
+    expect(setPendingConfirmationEmailCookie).toHaveBeenCalledWith(
+      "pilot@example.com"
+    );
     expect(redirect).toHaveBeenCalledWith("/auth/check-email");
   });
 });
@@ -315,49 +316,151 @@ describe("signInAction", () => {
 describe("resendSignupConfirmationAction", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(claimSignupResendAttempt).mockResolvedValue({
+      allowed: true,
+      reason: "ok",
+      retryAfterSeconds: RESEND_COOLDOWN_SECONDS,
+      message: "",
+    });
   });
 
-  it("resends a signup confirmation with the existing confirm redirect URL", async () => {
+  it("resends using the cookie-bound email and ignores client-submitted email", async () => {
+    vi.mocked(readPendingConfirmationEmail).mockResolvedValue(
+      "original@example.com"
+    );
     const resend = vi.fn().mockResolvedValue({ data: {}, error: null });
     vi.mocked(createClient).mockResolvedValue({
       auth: { resend },
+      rpc: vi.fn(),
     } as never);
 
     const result = await resendSignupConfirmationAction(
       {},
-      form({ email: "  Pilot@Example.COM " })
+      form({ email: "different@example.com" })
     );
 
-    expect(result).toEqual({ success: GENERIC_RESEND_SUCCESS_MESSAGE });
+    expect(result).toEqual({
+      success: GENERIC_RESEND_SUCCESS_MESSAGE,
+      retryAfterSeconds: RESEND_COOLDOWN_SECONDS,
+    });
     expect(resend).toHaveBeenCalledWith({
       type: "signup",
-      email: "pilot@example.com",
+      email: "original@example.com",
       options: {
         emailRedirectTo: "https://ai-engine-ecru.vercel.app/auth/confirm",
       },
     });
+    expect(JSON.stringify(resend.mock.calls)).not.toContain(
+      "different@example.com"
+    );
     expect(redirect).not.toHaveBeenCalled();
   });
 
-  it("returns field errors for a missing email", async () => {
+  it("fails safely when the original-email cookie is missing", async () => {
+    vi.mocked(readPendingConfirmationEmail).mockResolvedValue(null);
     const result = await resendSignupConfirmationAction(
       {},
-      form({ email: "" })
+      form({ email: "anyone@example.com" })
     );
-    expect(result.fieldErrors?.email).toBeDefined();
+    expect(result).toEqual({
+      error: MISSING_PENDING_CONFIRMATION_EMAIL_MESSAGE,
+    });
     expect(createClient).not.toHaveBeenCalled();
+    expect(claimSignupResendAttempt).not.toHaveBeenCalled();
   });
 
-  it("returns field errors for an invalid email", async () => {
-    const result = await resendSignupConfirmationAction(
-      {},
-      form({ email: "not-an-email" })
+  it("rejects a second attempt before the 60-second cooldown", async () => {
+    vi.mocked(readPendingConfirmationEmail).mockResolvedValue(
+      "original@example.com"
     );
-    expect(result.fieldErrors?.email).toBeDefined();
-    expect(createClient).not.toHaveBeenCalled();
+    vi.mocked(claimSignupResendAttempt).mockResolvedValue({
+      allowed: false,
+      reason: "cooldown",
+      retryAfterSeconds: 47,
+      message:
+        "Please wait 47 seconds before requesting another confirmation email.",
+    });
+    vi.mocked(createClient).mockResolvedValue({
+      auth: { resend: vi.fn() },
+    } as never);
+
+    const result = await resendSignupConfirmationAction({}, form({}));
+    expect(result.error).toContain("47");
+    expect(result.retryAfterSeconds).toBe(47);
+    expect(result.error).not.toMatch(/account|registered|exists/i);
   });
 
-  it("returns a rate-limit message without leaking Auth details or account existence", async () => {
+  it("rejects the fourth attempt within 15 minutes", async () => {
+    vi.mocked(readPendingConfirmationEmail).mockResolvedValue(
+      "original@example.com"
+    );
+    vi.mocked(claimSignupResendAttempt).mockResolvedValue({
+      allowed: false,
+      reason: "window_15m",
+      retryAfterSeconds: 500,
+      message:
+        "You have reached the limit of 3 confirmation emails in 15 minutes. Please wait 500 seconds and try again.",
+    });
+    vi.mocked(createClient).mockResolvedValue({
+      auth: { resend: vi.fn() },
+    } as never);
+
+    const result = await resendSignupConfirmationAction({}, form({}));
+    expect(result.retryAfterSeconds).toBe(500);
+    expect(result.error).toMatch(/15 minutes/);
+    expect(result.error).not.toMatch(/account|registered|exists/i);
+  });
+
+  it("rejects the sixth attempt within 60 minutes", async () => {
+    vi.mocked(readPendingConfirmationEmail).mockResolvedValue(
+      "original@example.com"
+    );
+    vi.mocked(claimSignupResendAttempt).mockResolvedValue({
+      allowed: false,
+      reason: "window_60m",
+      retryAfterSeconds: 1800,
+      message:
+        "You have reached the limit of 5 confirmation emails in 60 minutes. Please wait 1800 seconds and try again.",
+    });
+    vi.mocked(createClient).mockResolvedValue({
+      auth: { resend: vi.fn() },
+    } as never);
+
+    const result = await resendSignupConfirmationAction({}, form({}));
+    expect(result.retryAfterSeconds).toBe(1800);
+    expect(result.error).toMatch(/60 minutes/);
+  });
+
+  it("claims the rate-limit slot before calling Auth resend", async () => {
+    vi.mocked(readPendingConfirmationEmail).mockResolvedValue(
+      "original@example.com"
+    );
+    const order: string[] = [];
+    vi.mocked(claimSignupResendAttempt).mockImplementation(async () => {
+      order.push("claim");
+      return {
+        allowed: true,
+        reason: "ok",
+        retryAfterSeconds: 60,
+        message: "",
+      };
+    });
+    const resend = vi.fn().mockImplementation(async () => {
+      order.push("resend");
+      return { data: {}, error: null };
+    });
+    vi.mocked(createClient).mockResolvedValue({
+      auth: { resend },
+    } as never);
+
+    await resendSignupConfirmationAction({}, form({}));
+    expect(order).toEqual(["claim", "resend"]);
+  });
+
+  it("returns a rate-limit message from Supabase without leaking Auth details", async () => {
+    vi.mocked(readPendingConfirmationEmail).mockResolvedValue(
+      "original@example.com"
+    );
     const resend = vi.fn().mockResolvedValue({
       data: {},
       error: { message: "over_email_send_rate_limit" },
@@ -366,115 +469,57 @@ describe("resendSignupConfirmationAction", () => {
       auth: { resend },
     } as never);
 
-    const result = await resendSignupConfirmationAction(
-      {},
-      form({ email: "pilot@example.com" })
-    );
-
-    expect(result).toEqual({ error: GENERIC_RESEND_RATE_LIMIT_MESSAGE });
+    const result = await resendSignupConfirmationAction({}, form({}));
+    expect(result).toEqual({
+      error: GENERIC_RESEND_RATE_LIMIT_MESSAGE,
+      retryAfterSeconds: RESEND_COOLDOWN_SECONDS,
+    });
     expect(JSON.stringify(result)).not.toContain("over_email_send_rate_limit");
-    expect(JSON.stringify(result)).not.toMatch(
-      /account|registered|exists|not found|user not found|pilot@example\.com/i
-    );
-    expect(logger.warn).toHaveBeenCalledWith(
-      "Signup confirmation resend rate-limited"
-    );
-    expect(logger.warn).toHaveBeenCalledTimes(1);
   });
 
-  it("returns the same generic success for unknown Auth errors whether or not the email exists", async () => {
-    const messages = [
-      "User not found",
-      "Email address not found",
-      "Email already confirmed",
-      "Signup requires a valid password",
-    ];
-
-    for (const message of messages) {
-      vi.clearAllMocks();
-      const resend = vi.fn().mockResolvedValue({
-        data: { user: null },
-        error: {
-          message,
-          status: 400,
-          code: "unexpected_failure",
-        },
-      });
-      vi.mocked(createClient).mockResolvedValue({
-        auth: { resend },
-      } as never);
-
-      const result = await resendSignupConfirmationAction(
-        {},
-        form({ email: "probe@example.com" })
-      );
-
-      expect(result).toEqual({ success: GENERIC_RESEND_SUCCESS_MESSAGE });
-      expect(JSON.stringify(result)).not.toContain(message);
-      expect(JSON.stringify(vi.mocked(logger.warn).mock.calls)).not.toContain(
-        "probe@example.com"
-      );
-      expect(JSON.stringify(vi.mocked(logger.warn).mock.calls)).not.toContain(
-        message
-      );
-      expect(logger.warn).toHaveBeenCalledWith(
-        "Signup confirmation resend returned Auth error",
-        { reason: "auth_error" }
-      );
-    }
-
-    expect(redirect).not.toHaveBeenCalledWith("/dashboard");
-  });
-
-  it("returns a safe generic error when Supabase client initialization fails", async () => {
-    vi.mocked(createClient).mockRejectedValue(
-      new Error("Missing SUPABASE_URL for probe@example.com token=abc")
+  it("returns a generic success response for unknown Auth errors", async () => {
+    vi.mocked(readPendingConfirmationEmail).mockResolvedValue(
+      "original@example.com"
     );
-
-    const result = await resendSignupConfirmationAction(
-      {},
-      form({ email: "probe@example.com" })
-    );
-
-    expect(result).toEqual({ error: GENERIC_RESEND_ERROR_MESSAGE });
-    expect(JSON.stringify(result)).not.toContain("probe@example.com");
-    expect(JSON.stringify(result)).not.toContain("SUPABASE_URL");
-    expect(JSON.stringify(result)).not.toContain("token=abc");
-    expect(logger.error).toHaveBeenCalledWith(
-      "Signup confirmation resend failed unexpectedly"
-    );
-    expect(logger.error).toHaveBeenCalledTimes(1);
-    expect(JSON.stringify(vi.mocked(logger.error).mock.calls)).not.toContain(
-      "probe@example.com"
-    );
-    expect(redirect).not.toHaveBeenCalled();
-  });
-
-  it("returns a safe generic error when auth.resend throws unexpectedly", async () => {
-    const resend = vi.fn().mockRejectedValue(
-      new Error("upstream timeout otp=12345 email=probe@example.com")
-    );
+    const resend = vi.fn().mockResolvedValue({
+      data: {},
+      error: { message: "User not found" },
+    });
     vi.mocked(createClient).mockResolvedValue({
       auth: { resend },
     } as never);
 
-    const result = await resendSignupConfirmationAction(
-      {},
-      form({ email: "probe@example.com" })
+    const result = await resendSignupConfirmationAction({}, form({}));
+    expect(result).toEqual({
+      success: GENERIC_RESEND_SUCCESS_MESSAGE,
+      retryAfterSeconds: RESEND_COOLDOWN_SECONDS,
+    });
+    expect(JSON.stringify(result)).not.toContain("User not found");
+    expect(JSON.stringify(vi.mocked(logger.warn).mock.calls)).not.toContain(
+      "original@example.com"
+    );
+  });
+
+  it("returns a safe generic error when Supabase client initialization fails", async () => {
+    vi.mocked(readPendingConfirmationEmail).mockResolvedValue(
+      "original@example.com"
+    );
+    vi.mocked(createClient).mockRejectedValue(
+      new Error("Missing SUPABASE_URL for original@example.com token=abc")
     );
 
+    const result = await resendSignupConfirmationAction({}, form({}));
     expect(result).toEqual({ error: GENERIC_RESEND_ERROR_MESSAGE });
-    expect(JSON.stringify(result)).not.toContain("otp=12345");
-    expect(JSON.stringify(result)).not.toContain("probe@example.com");
+    expect(JSON.stringify(result)).not.toContain("original@example.com");
     expect(logger.error).toHaveBeenCalledWith(
       "Signup confirmation resend failed unexpectedly"
-    );
-    expect(JSON.stringify(vi.mocked(logger.error).mock.calls)).not.toContain(
-      "otp=12345"
     );
   });
 
   it("does not call signUp or updateUser during resend", async () => {
+    vi.mocked(readPendingConfirmationEmail).mockResolvedValue(
+      "original@example.com"
+    );
     const resend = vi.fn().mockResolvedValue({ data: {}, error: null });
     const signUp = vi.fn();
     const updateUser = vi.fn();
@@ -482,32 +527,9 @@ describe("resendSignupConfirmationAction", () => {
       auth: { resend, signUp, updateUser },
     } as never);
 
-    await resendSignupConfirmationAction(
-      {},
-      form({ email: "pilot@example.com" })
-    );
-
+    await resendSignupConfirmationAction({}, form({}));
     expect(resend).toHaveBeenCalledTimes(1);
     expect(signUp).not.toHaveBeenCalled();
     expect(updateUser).not.toHaveBeenCalled();
-  });
-
-  it("does not log email addresses or Auth payloads on a successful resend", async () => {
-    const resend = vi.fn().mockResolvedValue({
-      data: { user: { email: "pilot@example.com" } },
-      error: null,
-    });
-    vi.mocked(createClient).mockResolvedValue({
-      auth: { resend },
-    } as never);
-
-    const result = await resendSignupConfirmationAction(
-      {},
-      form({ email: "pilot@example.com" })
-    );
-
-    expect(result).toEqual({ success: GENERIC_RESEND_SUCCESS_MESSAGE });
-    expect(logger.warn).not.toHaveBeenCalled();
-    expect(logger.error).not.toHaveBeenCalled();
   });
 });

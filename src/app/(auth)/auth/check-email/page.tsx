@@ -1,10 +1,14 @@
 import type { Metadata } from "next";
 import { ResendConfirmationForm } from "@/components/auth/resend-confirmation-form";
+import { readPendingConfirmationEmail } from "@/modules/auth/pending-confirmation-cookie";
+import { MISSING_PENDING_CONFIRMATION_EMAIL_MESSAGE } from "@/modules/auth/resend-confirmation";
 
 export const metadata: Metadata = { title: "Verify your email" };
 export const dynamic = "force-dynamic";
 
-export default function CheckEmailPage() {
+export default async function CheckEmailPage() {
+  const boundEmail = await readPendingConfirmationEmail();
+
   return (
     <div>
       <div className="text-center">
@@ -24,7 +28,21 @@ export default function CheckEmailPage() {
         </p>
       </div>
 
-      <ResendConfirmationForm />
+      {boundEmail ? (
+        <ResendConfirmationForm email={boundEmail} />
+      ) : (
+        <div className="mt-6 space-y-3 text-center">
+          <p className="text-sm text-destructive" role="alert">
+            {MISSING_PENDING_CONFIRMATION_EMAIL_MESSAGE}
+          </p>
+          <a
+            href="/sign-up"
+            className="inline-block text-sm font-medium text-primary hover:text-zeus-blue hover:underline underline-offset-4"
+          >
+            Restart signup
+          </a>
+        </div>
+      )}
 
       <p className="mt-6 text-center text-sm text-muted-foreground">
         Already verified?{" "}

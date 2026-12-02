@@ -7,9 +7,7 @@ import { GENERIC_RESEND_SUCCESS_MESSAGE } from "@/modules/auth/resend-confirmati
 const actionMock = vi.fn();
 
 vi.mock("@/modules/auth/actions", () => ({
-  resendSignupConfirmationAction: (
-    ...args: unknown[]
-  ) => actionMock(...args),
+  resendSignupConfirmationAction: (...args: unknown[]) => actionMock(...args),
 }));
 
 describe("ResendConfirmationForm", () => {
@@ -17,26 +15,47 @@ describe("ResendConfirmationForm", () => {
     vi.clearAllMocks();
     actionMock.mockResolvedValue({
       success: GENERIC_RESEND_SUCCESS_MESSAGE,
+      retryAfterSeconds: 60,
     });
   });
 
-  it("renders the resend form controls", () => {
-    render(<ResendConfirmationForm />);
-    expect(screen.getByLabelText("Email address")).toBeInTheDocument();
+  it("shows the bound email as non-editable text", () => {
+    render(<ResendConfirmationForm email="original@example.com" />);
+    expect(screen.getByText("original@example.com")).toBeInTheDocument();
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Resend confirmation email" })
     ).toBeEnabled();
   });
 
-  it("submits the email through the resend action", async () => {
+  it("submits without an editable email field", async () => {
     const user = userEvent.setup();
-    render(<ResendConfirmationForm />);
+    render(<ResendConfirmationForm email="original@example.com" />);
 
-    await user.type(screen.getByLabelText("Email address"), "pilot@example.com");
     await user.click(
       screen.getByRole("button", { name: "Resend confirmation email" })
     );
 
     expect(actionMock).toHaveBeenCalled();
+  });
+
+  it("disables resend while a cooldown is active", async () => {
+    actionMock.mockResolvedValue({
+      success: GENERIC_RESEND_SUCCESS_MESSAGE,
+      retryAfterSeconds: 60,
+    });
+    const user = userEvent.setup();
+    render(<ResendConfirmationForm email="original@example.com" />);
+
+    await user.click(
+      screen.getByRole("button", { name: "Resend confirmation email" })
+    );
+
+    expect(
+      await screen.findByText(/You can request another email in/i)
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /Resend available in/i })
+    ).toBeDisabled();
   });
 });

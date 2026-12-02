@@ -218,6 +218,26 @@ export interface Database {
           updated_at?: string;
         };
       };
+      auth_signup_resend_rate_limits: {
+        Row: {
+          email_hash: string;
+          attempt_timestamps: string[];
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          email_hash: string;
+          attempt_timestamps?: string[];
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          email_hash?: string;
+          attempt_timestamps?: string[];
+          created_at?: string;
+          updated_at?: string;
+        };
+      };
       organization_members: {
         Row: {
           id: string;
@@ -1010,6 +1030,14 @@ export interface Database {
       auth_user_role_in_org: {
         Args: { p_organization_id: string };
         Returns: MemberRole | null;
+      };
+      claim_signup_resend_attempt: {
+        Args: { p_email_hash: string };
+        Returns: {
+          allowed: boolean;
+          reason: string;
+          retry_after_seconds: number;
+        };
       };
       claim_ai_execution_jobs: {
         Args: {

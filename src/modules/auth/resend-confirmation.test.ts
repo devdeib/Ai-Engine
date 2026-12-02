@@ -3,33 +3,8 @@ import {
   GENERIC_RESEND_RATE_LIMIT_MESSAGE,
   GENERIC_RESEND_SUCCESS_MESSAGE,
   isResendRateLimitError,
-  resendConfirmationSchema,
   resolveResendConfirmationOutcome,
 } from "@/modules/auth/resend-confirmation";
-
-describe("resendConfirmationSchema", () => {
-  it("accepts and normalizes a valid email", () => {
-    const parsed = resendConfirmationSchema.safeParse({
-      email: "  Pilot@Example.COM ",
-    });
-    expect(parsed.success).toBe(true);
-    if (parsed.success) {
-      expect(parsed.data.email).toBe("pilot@example.com");
-    }
-  });
-
-  it("rejects a missing email", () => {
-    const parsed = resendConfirmationSchema.safeParse({ email: "" });
-    expect(parsed.success).toBe(false);
-  });
-
-  it("rejects an invalid email", () => {
-    const parsed = resendConfirmationSchema.safeParse({
-      email: "not-an-email",
-    });
-    expect(parsed.success).toBe(false);
-  });
-});
 
 describe("isResendRateLimitError", () => {
   it("detects rate-limit style Auth messages", () => {
