@@ -15,6 +15,7 @@ describe("signup resend rate-limit migration contract", () => {
     expect(migration).toContain("auth_signup_resend_rate_limits");
     expect(migration).toContain("auth_signup_resend_global_guard");
     expect(migration).toContain("email_hash");
+    expect(migration).toContain("attempts");
     expect(migration).toContain("ENABLE ROW LEVEL SECURITY");
     expect(migration).toContain(
       "REVOKE ALL ON TABLE public.auth_signup_resend_rate_limits FROM anon"
@@ -39,7 +40,7 @@ describe("signup resend rate-limit migration contract", () => {
       "GRANT EXECUTE ON FUNCTION public.claim_signup_resend_attempt(TEXT) TO service_role"
     );
     expect(migration).toContain(
-      "GRANT EXECUTE ON FUNCTION public.release_signup_resend_attempt(TEXT) TO service_role"
+      "GRANT EXECUTE ON FUNCTION public.release_signup_resend_attempt(TEXT, UUID) TO service_role"
     );
     expect(migration).not.toMatch(
       /GRANT EXECUTE ON FUNCTION public\.claim_signup_resend_attempt\(TEXT\) TO anon/
@@ -58,5 +59,11 @@ describe("signup resend rate-limit migration contract", () => {
     expect(migration).toContain("v_new_hash_cap");
     expect(migration).toContain("global_limit");
     expect(migration).toContain("^[a-f0-9]{64}$");
+    expect(migration).toContain("gen_random_uuid()");
+    expect(migration).toContain("attempt_id");
+    expect(migration).toContain("p_attempt_id");
+    expect(migration).toContain(
+      "WHERE (elem ->> 'id') IS DISTINCT FROM p_attempt_id::text"
+    );
   });
 });

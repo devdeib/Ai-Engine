@@ -10,7 +10,11 @@ import {
   formatResendRateLimitMessage,
   hashSignupEmailForRateLimit,
   releaseSignupResendAttempt,
+  removeSignupResendAttemptById,
 } from "@/modules/auth/resend-rate-limit";
+
+const ATTEMPT_A = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const ATTEMPT_B = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
 
 describe("hashSignupEmailForRateLimit", () => {
   it("hashes the normalized email without returning the email", () => {
@@ -35,12 +39,63 @@ describe("formatResendRateLimitMessage", () => {
   });
 });
 
+describe("removeSignupResendAttemptById concurrency semantics", () => {
+  it("delayed release of A does not remove newer reservation B", () => {
+    const attempts = [
+      { id: ATTEMPT_A, at: "2026-12-02T08:00:00.000Z" },
+      { id: ATTEMPT_B, at: "2026-12-02T08:01:05.000Z" },
+    ];
+
+    const afterAFails = removeSignupResendAttemptById(attempts, ATTEMPT_A);
+    expect(afterAFails.released).toBe(true);
+    expect(afterAFails.attempts).toEqual([
+      { id: ATTEMPT_B, at: "2026-12-02T08:01:05.000Z" },
+    ]);
+  });
+
+  it("unknown attempt ids leave the array unchanged", () => {
+    const attempts = [{ id: ATTEMPT_B, at: "2026-12-02T08:01:05.000Z" }];
+    const result = removeSignupResendAttemptById(
+      attempts,
+      "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+    );
+    expect(result.released).toBe(false);
+    expect(result.attempts).toEqual(attempts);
+  });
+});
+
 describe("claimSignupResendAttempt / releaseSignupResendAttempt", () => {
   beforeEach(() => {
     vi.clearAllMocks();
   });
 
-  it("calls the service-role RPC with the email hash only", async () => {
+  it("returns the reserved attempt id from the service-role RPC", async () => {
+    const rpc = vi.fn().mockResolvedValue({
+      data: {
+        allowed: true,
+        reason: "ok",
+        retry_after_seconds: 60,
+        attempt_id: ATTEMPT_A,
+      },
+      error: null,
+    });
+    vi.mocked(createAdminClient).mockReturnValue({ rpc } as never);
+
+    const result = await claimSignupResendAttempt("pilot@example.com");
+    expect(result).toEqual({
+      allowed: true,
+      reason: "ok",
+      retryAfterSeconds: 60,
+      message: "",
+      attemptId: ATTEMPT_A,
+    });
+    expect(rpc).toHaveBeenCalledWith("claim_signup_resend_attempt", {
+      p_email_hash: hashSignupEmailForRateLimit("pilot@example.com"),
+    });
+    expect(JSON.stringify(rpc.mock.calls)).not.toContain("pilot@example.com");
+  });
+
+  it("fails closed when an allowed claim omits attempt_id", async () => {
     const rpc = vi.fn().mockResolvedValue({
       data: { allowed: true, reason: "ok", retry_after_seconds: 60 },
       error: null,
@@ -48,11 +103,8 @@ describe("claimSignupResendAttempt / releaseSignupResendAttempt", () => {
     vi.mocked(createAdminClient).mockReturnValue({ rpc } as never);
 
     const result = await claimSignupResendAttempt("pilot@example.com");
-    expect(result.allowed).toBe(true);
-    expect(rpc).toHaveBeenCalledWith("claim_signup_resend_attempt", {
-      p_email_hash: hashSignupEmailForRateLimit("pilot@example.com"),
-    });
-    expect(JSON.stringify(rpc.mock.calls)).not.toContain("pilot@example.com");
+    expect(result.allowed).toBe(false);
+    expect(result.attemptId).toBeUndefined();
   });
 
   it("maps cooldown denials to a safe wait message", async () => {
@@ -85,16 +137,17 @@ describe("claimSignupResendAttempt / releaseSignupResendAttempt", () => {
     expect(JSON.stringify(result)).not.toContain("pilot@example.com");
   });
 
-  it("releases via the service-role RPC using the hashed email only", async () => {
+  it("releases the exact attempt id via the service-role RPC", async () => {
     const rpc = vi.fn().mockResolvedValue({
       data: { released: true, reason: "ok" },
       error: null,
     });
     vi.mocked(createAdminClient).mockReturnValue({ rpc } as never);
 
-    await releaseSignupResendAttempt("pilot@example.com");
+    await releaseSignupResendAttempt("pilot@example.com", ATTEMPT_A);
     expect(rpc).toHaveBeenCalledWith("release_signup_resend_attempt", {
       p_email_hash: hashSignupEmailForRateLimit("pilot@example.com"),
+      p_attempt_id: ATTEMPT_A,
     });
     expect(JSON.stringify(rpc.mock.calls)).not.toContain("pilot@example.com");
   });

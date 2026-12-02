@@ -13,14 +13,21 @@
 -- The Next.js server calls them via the admin client after cookie binding.
 -- A global new-hash guard caps distinct-hash inserts per 15 minutes.
 -- Stale rows are pruned opportunistically during claim.
+--
+-- ATTEMPT IDENTITY
+-- ----------------
+-- Each reservation is stored as {"id": "<uuid>", "at": "<timestamptz>"} so a
+-- delayed failure can release only its own attempt without removing a newer
+-- concurrent reservation.
 -- =============================================================================
 
 CREATE TABLE public.auth_signup_resend_rate_limits (
-  email_hash         TEXT          PRIMARY KEY
+  email_hash  TEXT        PRIMARY KEY
     CHECK (char_length(email_hash) BETWEEN 32 AND 128),
-  attempt_timestamps TIMESTAMPTZ[] NOT NULL DEFAULT '{}',
-  created_at         TIMESTAMPTZ   NOT NULL DEFAULT NOW(),
-  updated_at         TIMESTAMPTZ   NOT NULL DEFAULT NOW()
+  attempts    JSONB       NOT NULL DEFAULT '[]'::jsonb
+    CHECK (jsonb_typeof(attempts) = 'array'),
+  created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE TRIGGER auth_signup_resend_rate_limits_updated_at
@@ -62,7 +69,9 @@ AS $$
 DECLARE
   v_now            TIMESTAMPTZ := clock_timestamp();
   v_row            public.auth_signup_resend_rate_limits%ROWTYPE;
-  v_pruned         TIMESTAMPTZ[] := '{}';
+  v_pruned         JSONB := '[]'::jsonb;
+  v_attempt_id     UUID := gen_random_uuid();
+  v_attempt        JSONB;
   v_last           TIMESTAMPTZ;
   v_count_15       INT := 0;
   v_count_60       INT := 0;
@@ -93,6 +102,11 @@ BEGIN
   FROM public.auth_signup_resend_rate_limits
   WHERE email_hash = p_email_hash
   FOR UPDATE;
+
+  v_attempt := jsonb_build_object(
+    'id', v_attempt_id::text,
+    'at', v_now
+  );
 
   IF NOT FOUND THEN
     -- Global guard for new distinct hashes (defense in depth).
@@ -128,11 +142,11 @@ BEGIN
 
     INSERT INTO public.auth_signup_resend_rate_limits (
       email_hash,
-      attempt_timestamps
+      attempts
     )
     VALUES (
       p_email_hash,
-      ARRAY[v_now]
+      jsonb_build_array(v_attempt)
     );
 
     UPDATE public.auth_signup_resend_global_guard
@@ -143,19 +157,23 @@ BEGIN
     RETURN jsonb_build_object(
       'allowed', true,
       'reason', 'ok',
-      'retry_after_seconds', 60
+      'retry_after_seconds', 60,
+      'attempt_id', v_attempt_id::text
     );
   END IF;
 
-  SELECT COALESCE(array_agg(ts ORDER BY ts), '{}')
+  SELECT COALESCE(
+    jsonb_agg(elem ORDER BY (elem ->> 'at')::timestamptz),
+    '[]'::jsonb
+  )
   INTO v_pruned
-  FROM unnest(COALESCE(v_row.attempt_timestamps, '{}')) AS ts
-  WHERE ts > v_now - INTERVAL '60 minutes';
+  FROM jsonb_array_elements(COALESCE(v_row.attempts, '[]'::jsonb)) AS elem
+  WHERE (elem ->> 'at')::timestamptz > v_now - INTERVAL '60 minutes';
 
-  v_count_60 := COALESCE(cardinality(v_pruned), 0);
+  v_count_60 := COALESCE(jsonb_array_length(v_pruned), 0);
 
   IF v_count_60 > 0 THEN
-    v_last := v_pruned[v_count_60];
+    v_last := (v_pruned -> (v_count_60 - 1) ->> 'at')::timestamptz;
   END IF;
 
   IF v_last IS NOT NULL AND v_last > v_now - INTERVAL '60 seconds' THEN
@@ -164,7 +182,7 @@ BEGIN
     )::INT;
 
     UPDATE public.auth_signup_resend_rate_limits
-    SET attempt_timestamps = v_pruned,
+    SET attempts = v_pruned,
         updated_at = v_now
     WHERE email_hash = p_email_hash;
 
@@ -175,10 +193,10 @@ BEGIN
     );
   END IF;
 
-  SELECT COUNT(*), MIN(ts)
+  SELECT COUNT(*), MIN((elem ->> 'at')::timestamptz)
   INTO v_count_15, v_oldest_15
-  FROM unnest(v_pruned) AS ts
-  WHERE ts > v_now - INTERVAL '15 minutes';
+  FROM jsonb_array_elements(v_pruned) AS elem
+  WHERE (elem ->> 'at')::timestamptz > v_now - INTERVAL '15 minutes';
 
   IF v_count_15 >= 3 THEN
     v_wait := CEIL(
@@ -186,7 +204,7 @@ BEGIN
     )::INT;
 
     UPDATE public.auth_signup_resend_rate_limits
-    SET attempt_timestamps = v_pruned,
+    SET attempts = v_pruned,
         updated_at = v_now
     WHERE email_hash = p_email_hash;
 
@@ -198,13 +216,13 @@ BEGIN
   END IF;
 
   IF v_count_60 >= 5 THEN
-    v_oldest_60 := v_pruned[1];
+    v_oldest_60 := (v_pruned -> 0 ->> 'at')::timestamptz;
     v_wait := CEIL(
       EXTRACT(EPOCH FROM (v_oldest_60 + INTERVAL '60 minutes' - v_now))
     )::INT;
 
     UPDATE public.auth_signup_resend_rate_limits
-    SET attempt_timestamps = v_pruned,
+    SET attempts = v_pruned,
         updated_at = v_now
     WHERE email_hash = p_email_hash;
 
@@ -215,26 +233,28 @@ BEGIN
     );
   END IF;
 
-  v_pruned := v_pruned || v_now;
+  v_pruned := v_pruned || jsonb_build_array(v_attempt);
 
   UPDATE public.auth_signup_resend_rate_limits
-  SET attempt_timestamps = v_pruned,
+  SET attempts = v_pruned,
       updated_at = v_now
   WHERE email_hash = p_email_hash;
 
   RETURN jsonb_build_object(
     'allowed', true,
     'reason', 'ok',
-    'retry_after_seconds', 60
+    'retry_after_seconds', 60,
+    'attempt_id', v_attempt_id::text
   );
 END;
 $$;
 
--- Release the most recent claim when the Auth provider call fails before a
--- completed Auth response (transport/unexpected errors). Completed Auth
--- responses — including anti-enumeration and provider rate limits — keep the
--- consumed attempt so concurrency cannot bypass limits by failing closed late.
-CREATE OR REPLACE FUNCTION public.release_signup_resend_attempt(p_email_hash TEXT)
+-- Release only the matching attempt ID. Never pop "latest" — a delayed
+-- failure must not remove a newer concurrent reservation.
+CREATE OR REPLACE FUNCTION public.release_signup_resend_attempt(
+  p_email_hash TEXT,
+  p_attempt_id UUID
+)
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
@@ -242,12 +262,14 @@ SET search_path = public
 AS $$
 DECLARE
   v_row      public.auth_signup_resend_rate_limits%ROWTYPE;
-  v_attempts TIMESTAMPTZ[];
-  v_len      INT;
+  v_before   INT;
+  v_after    JSONB;
+  v_after_n  INT;
 BEGIN
   IF p_email_hash IS NULL
-     OR p_email_hash !~ '^[a-f0-9]{64}$' THEN
-    RETURN jsonb_build_object('released', false, 'reason', 'invalid_hash');
+     OR p_email_hash !~ '^[a-f0-9]{64}$'
+     OR p_attempt_id IS NULL THEN
+    RETURN jsonb_build_object('released', false, 'reason', 'invalid_args');
   END IF;
 
   PERFORM pg_advisory_xact_lock(hashtextextended(p_email_hash, 0));
@@ -262,17 +284,21 @@ BEGIN
     RETURN jsonb_build_object('released', false, 'reason', 'not_found');
   END IF;
 
-  v_attempts := COALESCE(v_row.attempt_timestamps, '{}');
-  v_len := COALESCE(cardinality(v_attempts), 0);
+  v_before := COALESCE(jsonb_array_length(v_row.attempts), 0);
 
-  IF v_len = 0 THEN
-    RETURN jsonb_build_object('released', false, 'reason', 'empty');
+  SELECT COALESCE(jsonb_agg(elem), '[]'::jsonb)
+  INTO v_after
+  FROM jsonb_array_elements(COALESCE(v_row.attempts, '[]'::jsonb)) AS elem
+  WHERE (elem ->> 'id') IS DISTINCT FROM p_attempt_id::text;
+
+  v_after_n := COALESCE(jsonb_array_length(v_after), 0);
+
+  IF v_after_n = v_before THEN
+    RETURN jsonb_build_object('released', false, 'reason', 'not_found');
   END IF;
 
-  v_attempts := v_attempts[1:v_len - 1];
-
   UPDATE public.auth_signup_resend_rate_limits
-  SET attempt_timestamps = v_attempts,
+  SET attempts = v_after,
       updated_at = clock_timestamp()
   WHERE email_hash = p_email_hash;
 
@@ -285,7 +311,9 @@ REVOKE ALL ON FUNCTION public.claim_signup_resend_attempt(TEXT) FROM anon;
 REVOKE ALL ON FUNCTION public.claim_signup_resend_attempt(TEXT) FROM authenticated;
 GRANT EXECUTE ON FUNCTION public.claim_signup_resend_attempt(TEXT) TO service_role;
 
-REVOKE ALL ON FUNCTION public.release_signup_resend_attempt(TEXT) FROM PUBLIC;
-REVOKE ALL ON FUNCTION public.release_signup_resend_attempt(TEXT) FROM anon;
-REVOKE ALL ON FUNCTION public.release_signup_resend_attempt(TEXT) FROM authenticated;
-GRANT EXECUTE ON FUNCTION public.release_signup_resend_attempt(TEXT) TO service_role;
+-- Drop any legacy "pop latest" signature if present from earlier revisions.
+DROP FUNCTION IF EXISTS public.release_signup_resend_attempt(TEXT);
+REVOKE ALL ON FUNCTION public.release_signup_resend_attempt(TEXT, UUID) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.release_signup_resend_attempt(TEXT, UUID) FROM anon;
+REVOKE ALL ON FUNCTION public.release_signup_resend_attempt(TEXT, UUID) FROM authenticated;
+GRANT EXECUTE ON FUNCTION public.release_signup_resend_attempt(TEXT, UUID) TO service_role;

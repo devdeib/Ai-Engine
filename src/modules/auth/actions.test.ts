@@ -313,6 +313,8 @@ describe("signInAction", () => {
   });
 });
 
+const RESERVED_ATTEMPT_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+
 describe("resendSignupConfirmationAction", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -321,6 +323,7 @@ describe("resendSignupConfirmationAction", () => {
       reason: "ok",
       retryAfterSeconds: RESEND_COOLDOWN_SECONDS,
       message: "",
+      attemptId: RESERVED_ATTEMPT_ID,
     });
   });
 
@@ -443,6 +446,7 @@ describe("resendSignupConfirmationAction", () => {
         reason: "ok",
         retryAfterSeconds: 60,
         message: "",
+        attemptId: RESERVED_ATTEMPT_ID,
       };
     });
     const resend = vi.fn().mockImplementation(async () => {
@@ -475,7 +479,7 @@ describe("resendSignupConfirmationAction", () => {
     expect(releaseSignupResendAttempt).not.toHaveBeenCalled();
   });
 
-  it("releases the claim when Auth throws unexpectedly after a successful claim", async () => {
+  it("releases only the reserved attempt id when Auth throws after a claim", async () => {
     vi.mocked(readPendingConfirmationEmail).mockResolvedValue(
       "original@example.com"
     );
@@ -486,7 +490,8 @@ describe("resendSignupConfirmationAction", () => {
     const result = await resendSignupConfirmationAction({}, form({}));
     expect(result).toEqual({ error: GENERIC_RESEND_ERROR_MESSAGE });
     expect(releaseSignupResendAttempt).toHaveBeenCalledWith(
-      "original@example.com"
+      "original@example.com",
+      RESERVED_ATTEMPT_ID
     );
     expect(JSON.stringify(result)).not.toContain("original@example.com");
   });

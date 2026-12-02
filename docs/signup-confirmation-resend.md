@@ -21,8 +21,10 @@ Application limits (atomic Postgres RPCs, service_role only):
 
 ## Attempt accounting
 
-1. Claim an attempt (counts against limits) before calling Auth.
+1. Claim an attempt (counts against limits) before calling Auth. The claim returns a unique `attempt_id`.
 2. If Auth returns any completed response (success, anti-enumeration error, provider rate limit), the attempt stays consumed.
-3. If the request fails unexpectedly after a successful claim (transport/runtime throw), release the latest timestamp.
+3. If the request fails unexpectedly after a successful claim (transport/runtime throw), release **only** that `attempt_id`.
+
+Releasing by ID prevents a delayed failure of request A from removing a newer reservation created by request B after the cooldown.
 
 This preserves concurrency safety: two parallel requests cannot both skip the cooldown by racing Auth first.

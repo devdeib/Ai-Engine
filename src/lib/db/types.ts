@@ -221,19 +221,19 @@ export interface Database {
       auth_signup_resend_rate_limits: {
         Row: {
           email_hash: string;
-          attempt_timestamps: string[];
+          attempts: Array<{ id: string; at: string }>;
           created_at: string;
           updated_at: string;
         };
         Insert: {
           email_hash: string;
-          attempt_timestamps?: string[];
+          attempts?: Array<{ id: string; at: string }>;
           created_at?: string;
           updated_at?: string;
         };
         Update: {
           email_hash?: string;
-          attempt_timestamps?: string[];
+          attempts?: Array<{ id: string; at: string }>;
           created_at?: string;
           updated_at?: string;
         };
@@ -1057,10 +1057,11 @@ export interface Database {
           allowed: boolean;
           reason: string;
           retry_after_seconds: number;
+          attempt_id?: string;
         };
       };
       release_signup_resend_attempt: {
-        Args: { p_email_hash: string };
+        Args: { p_email_hash: string; p_attempt_id: string };
         Returns: {
           released: boolean;
           reason: string;

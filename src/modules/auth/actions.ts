@@ -164,14 +164,14 @@ export async function resendSignupConfirmationAction(
   }
 
   const emailRedirectTo = `${env.NEXT_PUBLIC_APP_URL}/auth/confirm`;
-  let attemptClaimed = false;
+  let reservedAttemptId: string | null = null;
 
   try {
     // Reserve the attempt first so concurrent requests cannot bypass limits.
     // Completed Auth responses keep the consumed attempt. Unexpected failures
-    // after a successful claim release the latest timestamp (see catch).
+    // after a successful claim release only this reservation's attempt ID.
     const rateLimit = await claimSignupResendAttempt(boundEmail);
-    if (!rateLimit.allowed) {
+    if (!rateLimit.allowed || !rateLimit.attemptId) {
       logger.warn("Signup confirmation resend application rate-limited", {
         reason: rateLimit.reason,
       });
@@ -180,7 +180,7 @@ export async function resendSignupConfirmationAction(
         retryAfterSeconds: rateLimit.retryAfterSeconds,
       };
     }
-    attemptClaimed = true;
+    reservedAttemptId = rateLimit.attemptId;
 
     const supabase = await createClient();
     const { error } = await supabase.auth.resend({
@@ -213,9 +213,9 @@ export async function resendSignupConfirmationAction(
       retryAfterSeconds: RESEND_COOLDOWN_SECONDS,
     };
   } catch {
-    if (attemptClaimed) {
+    if (reservedAttemptId) {
       try {
-        await releaseSignupResendAttempt(boundEmail);
+        await releaseSignupResendAttempt(boundEmail, reservedAttemptId);
       } catch {
         logger.warn("Signup confirmation resend attempt release failed");
       }
