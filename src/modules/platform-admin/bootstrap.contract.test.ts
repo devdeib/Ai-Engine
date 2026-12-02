@@ -30,7 +30,7 @@ function isClientModule(source: string): boolean {
 }
 
 const migration = read(
-  "supabase/migrations/20261202190000_platform_admin_bootstrap.sql"
+  "supabase/migrations/20261202161821_platform_admin_bootstrap.sql"
 );
 const bootstrapSource = read("src/modules/platform-admin/bootstrap.ts");
 const requireSource = read(
@@ -141,7 +141,7 @@ describe("PostgreSQL 15 execution harness", () => {
     expect(workflow).toContain("supabase/tests/platform_admin_bootstrap/run.sh");
     expect(workflow).not.toContain("supabase.co");
     expect(runner).toContain(
-      "supabase/migrations/20261202190000_platform_admin_bootstrap.sql"
+      "supabase/migrations/20261202161821_platform_admin_bootstrap.sql"
     );
     expect(runner).toContain("forced event failure");
     expect(runner).toContain("pg_locks");
