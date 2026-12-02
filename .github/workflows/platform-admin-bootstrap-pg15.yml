@@ -6,6 +6,7 @@ on:
     branches:
       - main
       - feat/platform-admin-bootstrap
+      - cursor/align-platform-admin-migration-c501
   workflow_dispatch:
 
 permissions:
