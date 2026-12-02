@@ -62,16 +62,30 @@ describe("resolveResendConfirmationOutcome", () => {
     });
   });
 
-  it("maps unknown Auth errors to the generic success response", () => {
-    expect(resolveResendConfirmationOutcome("User not found")).toEqual({
-      kind: "success",
-      message: GENERIC_RESEND_SUCCESS_MESSAGE,
-    });
-    expect(
-      resolveResendConfirmationOutcome("Email address not confirmed")
-    ).toEqual({
-      kind: "success",
-      message: GENERIC_RESEND_SUCCESS_MESSAGE,
-    });
+  it("maps unknown Auth errors to the same generic success response", () => {
+    const outcomes = [
+      "User not found",
+      "Email address not found",
+      "Email already confirmed",
+      "Invalid login credentials",
+    ].map((message) => resolveResendConfirmationOutcome(message));
+
+    for (const outcome of outcomes) {
+      expect(outcome).toEqual({
+        kind: "success",
+        message: GENERIC_RESEND_SUCCESS_MESSAGE,
+      });
+    }
+  });
+
+  it("keeps rate-limit messaging free of account-existence language", () => {
+    const outcome = resolveResendConfirmationOutcome(
+      "For security purposes, you can only request this after 60 seconds."
+    );
+    expect(outcome.kind).toBe("rate_limited");
+    expect(outcome.message).toBe(GENERIC_RESEND_RATE_LIMIT_MESSAGE);
+    expect(outcome.message).not.toMatch(
+      /account|registered|exists|not found|user/i
+    );
   });
 });
