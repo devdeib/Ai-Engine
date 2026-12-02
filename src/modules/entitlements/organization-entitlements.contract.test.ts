@@ -154,4 +154,11 @@ describe("free access SQL suite documentation", () => {
     expect(sqlSuite).not.toContain("PILOT_QUOTA_EXHAUSTED");
     expect(sqlSuite).toContain("ROLLBACK;");
   });
+
+  it("fails the suite with RAISE EXCEPTION on incorrect outcomes", () => {
+    expect(sqlSuite).toContain("RAISE EXCEPTION");
+    expect(sqlSuite).toContain("expected 3 active free orgs");
+    expect(sqlSuite).toContain("expected PUBLIC_SIGNUP_DISABLED");
+    expect(sqlSuite).toContain("expected QUOTA_DISABLED from finalize");
+  });
 });

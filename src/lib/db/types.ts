@@ -342,6 +342,7 @@ export interface Database {
           public_signup_enabled?: boolean;
           updated_at?: string;
         };
+        Relationships: [];
       };
       organization_entitlement_events: {
         Row: {

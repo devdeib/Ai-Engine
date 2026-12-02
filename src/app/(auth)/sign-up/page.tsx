@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { SignUpForm } from "@/components/auth/sign-up-form";
-import { isPublicSignupEnabled } from "@/modules/auth/public-signup";
+import { isPublicSignupAllowed } from "@/modules/auth/public-signup";
 
 export const metadata: Metadata = {
   title: "Create Account",
@@ -9,8 +9,8 @@ export const metadata: Metadata = {
 
 export const dynamic = "force-dynamic";
 
-export default function SignUpPage() {
-  if (!isPublicSignupEnabled()) {
+export default async function SignUpPage() {
+  if (!(await isPublicSignupAllowed())) {
     redirect("/login");
   }
 
