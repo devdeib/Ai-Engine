@@ -24,7 +24,17 @@ vi.mock("@/lib/env", () => ({
 
 import { createClient } from "@/lib/supabase/server";
 import { redirect } from "next/navigation";
-import { signInAction, signUpAction } from "@/modules/auth/actions";
+import { logger } from "@/lib/logger";
+import {
+  resendSignupConfirmationAction,
+  signInAction,
+  signUpAction,
+} from "@/modules/auth/actions";
+import {
+  GENERIC_RESEND_ERROR_MESSAGE,
+  GENERIC_RESEND_RATE_LIMIT_MESSAGE,
+  GENERIC_RESEND_SUCCESS_MESSAGE,
+} from "@/modules/auth/resend-confirmation";
 
 function form(fields: Record<string, string>): FormData {
   const data = new FormData();
@@ -299,5 +309,205 @@ describe("signInAction", () => {
       )
     ).rejects.toThrow("NEXT_REDIRECT");
     expect(redirect).toHaveBeenCalledWith("/auth/check-email");
+  });
+});
+
+describe("resendSignupConfirmationAction", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("resends a signup confirmation with the existing confirm redirect URL", async () => {
+    const resend = vi.fn().mockResolvedValue({ data: {}, error: null });
+    vi.mocked(createClient).mockResolvedValue({
+      auth: { resend },
+    } as never);
+
+    const result = await resendSignupConfirmationAction(
+      {},
+      form({ email: "  Pilot@Example.COM " })
+    );
+
+    expect(result).toEqual({ success: GENERIC_RESEND_SUCCESS_MESSAGE });
+    expect(resend).toHaveBeenCalledWith({
+      type: "signup",
+      email: "pilot@example.com",
+      options: {
+        emailRedirectTo: "https://ai-engine-ecru.vercel.app/auth/confirm",
+      },
+    });
+    expect(redirect).not.toHaveBeenCalled();
+  });
+
+  it("returns field errors for a missing email", async () => {
+    const result = await resendSignupConfirmationAction(
+      {},
+      form({ email: "" })
+    );
+    expect(result.fieldErrors?.email).toBeDefined();
+    expect(createClient).not.toHaveBeenCalled();
+  });
+
+  it("returns field errors for an invalid email", async () => {
+    const result = await resendSignupConfirmationAction(
+      {},
+      form({ email: "not-an-email" })
+    );
+    expect(result.fieldErrors?.email).toBeDefined();
+    expect(createClient).not.toHaveBeenCalled();
+  });
+
+  it("returns a rate-limit message without leaking Auth details or account existence", async () => {
+    const resend = vi.fn().mockResolvedValue({
+      data: {},
+      error: { message: "over_email_send_rate_limit" },
+    });
+    vi.mocked(createClient).mockResolvedValue({
+      auth: { resend },
+    } as never);
+
+    const result = await resendSignupConfirmationAction(
+      {},
+      form({ email: "pilot@example.com" })
+    );
+
+    expect(result).toEqual({ error: GENERIC_RESEND_RATE_LIMIT_MESSAGE });
+    expect(JSON.stringify(result)).not.toContain("over_email_send_rate_limit");
+    expect(JSON.stringify(result)).not.toMatch(
+      /account|registered|exists|not found|user not found|pilot@example\.com/i
+    );
+    expect(logger.warn).toHaveBeenCalledWith(
+      "Signup confirmation resend rate-limited"
+    );
+    expect(logger.warn).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns the same generic success for unknown Auth errors whether or not the email exists", async () => {
+    const messages = [
+      "User not found",
+      "Email address not found",
+      "Email already confirmed",
+      "Signup requires a valid password",
+    ];
+
+    for (const message of messages) {
+      vi.clearAllMocks();
+      const resend = vi.fn().mockResolvedValue({
+        data: { user: null },
+        error: {
+          message,
+          status: 400,
+          code: "unexpected_failure",
+        },
+      });
+      vi.mocked(createClient).mockResolvedValue({
+        auth: { resend },
+      } as never);
+
+      const result = await resendSignupConfirmationAction(
+        {},
+        form({ email: "probe@example.com" })
+      );
+
+      expect(result).toEqual({ success: GENERIC_RESEND_SUCCESS_MESSAGE });
+      expect(JSON.stringify(result)).not.toContain(message);
+      expect(JSON.stringify(vi.mocked(logger.warn).mock.calls)).not.toContain(
+        "probe@example.com"
+      );
+      expect(JSON.stringify(vi.mocked(logger.warn).mock.calls)).not.toContain(
+        message
+      );
+      expect(logger.warn).toHaveBeenCalledWith(
+        "Signup confirmation resend returned Auth error",
+        { reason: "auth_error" }
+      );
+    }
+
+    expect(redirect).not.toHaveBeenCalledWith("/dashboard");
+  });
+
+  it("returns a safe generic error when Supabase client initialization fails", async () => {
+    vi.mocked(createClient).mockRejectedValue(
+      new Error("Missing SUPABASE_URL for probe@example.com token=abc")
+    );
+
+    const result = await resendSignupConfirmationAction(
+      {},
+      form({ email: "probe@example.com" })
+    );
+
+    expect(result).toEqual({ error: GENERIC_RESEND_ERROR_MESSAGE });
+    expect(JSON.stringify(result)).not.toContain("probe@example.com");
+    expect(JSON.stringify(result)).not.toContain("SUPABASE_URL");
+    expect(JSON.stringify(result)).not.toContain("token=abc");
+    expect(logger.error).toHaveBeenCalledWith(
+      "Signup confirmation resend failed unexpectedly"
+    );
+    expect(logger.error).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(vi.mocked(logger.error).mock.calls)).not.toContain(
+      "probe@example.com"
+    );
+    expect(redirect).not.toHaveBeenCalled();
+  });
+
+  it("returns a safe generic error when auth.resend throws unexpectedly", async () => {
+    const resend = vi.fn().mockRejectedValue(
+      new Error("upstream timeout otp=12345 email=probe@example.com")
+    );
+    vi.mocked(createClient).mockResolvedValue({
+      auth: { resend },
+    } as never);
+
+    const result = await resendSignupConfirmationAction(
+      {},
+      form({ email: "probe@example.com" })
+    );
+
+    expect(result).toEqual({ error: GENERIC_RESEND_ERROR_MESSAGE });
+    expect(JSON.stringify(result)).not.toContain("otp=12345");
+    expect(JSON.stringify(result)).not.toContain("probe@example.com");
+    expect(logger.error).toHaveBeenCalledWith(
+      "Signup confirmation resend failed unexpectedly"
+    );
+    expect(JSON.stringify(vi.mocked(logger.error).mock.calls)).not.toContain(
+      "otp=12345"
+    );
+  });
+
+  it("does not call signUp or updateUser during resend", async () => {
+    const resend = vi.fn().mockResolvedValue({ data: {}, error: null });
+    const signUp = vi.fn();
+    const updateUser = vi.fn();
+    vi.mocked(createClient).mockResolvedValue({
+      auth: { resend, signUp, updateUser },
+    } as never);
+
+    await resendSignupConfirmationAction(
+      {},
+      form({ email: "pilot@example.com" })
+    );
+
+    expect(resend).toHaveBeenCalledTimes(1);
+    expect(signUp).not.toHaveBeenCalled();
+    expect(updateUser).not.toHaveBeenCalled();
+  });
+
+  it("does not log email addresses or Auth payloads on a successful resend", async () => {
+    const resend = vi.fn().mockResolvedValue({
+      data: { user: { email: "pilot@example.com" } },
+      error: null,
+    });
+    vi.mocked(createClient).mockResolvedValue({
+      auth: { resend },
+    } as never);
+
+    const result = await resendSignupConfirmationAction(
+      {},
+      form({ email: "pilot@example.com" })
+    );
+
+    expect(result).toEqual({ success: GENERIC_RESEND_SUCCESS_MESSAGE });
+    expect(logger.warn).not.toHaveBeenCalled();
+    expect(logger.error).not.toHaveBeenCalled();
   });
 });

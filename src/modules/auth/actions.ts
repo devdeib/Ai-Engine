@@ -22,6 +22,11 @@ import {
   signUpSchema,
   toAuthSignupMetadata,
 } from "@/modules/auth/signup-schema";
+import {
+  GENERIC_RESEND_ERROR_MESSAGE,
+  resendConfirmationSchema,
+  resolveResendConfirmationOutcome,
+} from "@/modules/auth/resend-confirmation";
 
 const signInSchema = z.object({
   email: z.string().email("Invalid email address"),
@@ -30,6 +35,7 @@ const signInSchema = z.object({
 
 export interface AuthActionResult {
   error?: string;
+  success?: string;
   fieldErrors?: Record<string, string[]>;
 }
 
@@ -128,4 +134,52 @@ export async function signOutAction(): Promise<void> {
   const supabase = await createClient();
   await supabase.auth.signOut();
   redirect("/login");
+}
+
+/**
+ * Request a fresh signup confirmation email.
+ * Does not create accounts, mutate metadata, or reveal whether the address exists.
+ */
+export async function resendSignupConfirmationAction(
+  _prevState: AuthActionResult,
+  formData: FormData
+): Promise<AuthActionResult> {
+  const parsed = resendConfirmationSchema.safeParse({
+    email: formData.get("email") ?? "",
+  });
+
+  if (!parsed.success) {
+    return { fieldErrors: parsed.error.flatten().fieldErrors };
+  }
+
+  const emailRedirectTo = `${env.NEXT_PUBLIC_APP_URL}/auth/confirm`;
+
+  try {
+    const supabase = await createClient();
+    const { error } = await supabase.auth.resend({
+      type: "signup",
+      email: parsed.data.email,
+      options: {
+        emailRedirectTo,
+      },
+    });
+
+    const outcome = resolveResendConfirmationOutcome(error?.message);
+    if (outcome.kind === "rate_limited") {
+      logger.warn("Signup confirmation resend rate-limited");
+      return { error: outcome.message };
+    }
+
+    if (error) {
+      // Do not log the email or raw Auth payload; keep the response generic.
+      logger.warn("Signup confirmation resend returned Auth error", {
+        reason: "auth_error",
+      });
+    }
+
+    return { success: outcome.message };
+  } catch {
+    logger.error("Signup confirmation resend failed unexpectedly");
+    return { error: GENERIC_RESEND_ERROR_MESSAGE };
+  }
 }
