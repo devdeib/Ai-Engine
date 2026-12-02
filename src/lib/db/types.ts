@@ -34,7 +34,7 @@
  *   20261129000001_organization_members_profile_fkey.sql
  *   20261201000001_company_onboarding.sql
  *   20261202000001_signup_resend_rate_limits.sql
- *   20261203000001_organization_entitlements.sql
+ *   20261202134220_organization_entitlements.sql
  *
  * Re-generate (or update manually) whenever the schema changes.
  */

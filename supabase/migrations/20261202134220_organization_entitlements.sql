@@ -1,6 +1,7 @@
 -- =============================================================================
 -- Migration: Organization entitlement + platform admin schema (PR1)
--- Created:   2026-12-03
+-- Created:   2026-12-02
+-- Version:   20261202134220 (matches Supabase Production schema_migrations)
 -- Depends-on: 20261202000001_signup_resend_rate_limits.sql
 --             20261201000001_company_onboarding.sql
 --
@@ -1464,7 +1465,7 @@ SELECT
   NULL,
   i.expires_at,
   'PR1 entitlement backfill',
-  jsonb_build_object('migration', '20261203000001_organization_entitlements')
+  jsonb_build_object('migration', '20261202134220_organization_entitlements')
 FROM inserted i;
 
 -- Reconcile admitted_count from ground truth after backfill (expects 0 pilots).

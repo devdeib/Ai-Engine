@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 
 const migrationPath = resolve(
   process.cwd(),
-  "supabase/migrations/20261203000001_organization_entitlements.sql"
+  "supabase/migrations/20261202134220_organization_entitlements.sql"
 );
 const migration = readFileSync(migrationPath, "utf8");
 const sqlSuite = readFileSync(

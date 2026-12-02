@@ -1,7 +1,7 @@
 -- =============================================================================
 -- Manual / CI Postgres suite for organization entitlement RPCs (PR1)
 -- =============================================================================
--- Requires migration 20261203000001_organization_entitlements.sql ALREADY applied.
+-- Requires migration 20261202134220_organization_entitlements.sql ALREADY applied.
 --
 -- PRODUCTION SAFETY (zeus-production approved run)
 -- -----------------------------------------------
