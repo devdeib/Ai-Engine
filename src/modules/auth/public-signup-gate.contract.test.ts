@@ -17,7 +17,7 @@ const confirmRoute = readFileSync(
 const freeAccessMigration = readFileSync(
   resolve(
     process.cwd(),
-    "supabase/migrations/20261202150000_free_access_no_organization_cap.sql"
+    "supabase/migrations/20261202144205_free_access_no_organization_cap.sql"
   ),
   "utf8"
 );

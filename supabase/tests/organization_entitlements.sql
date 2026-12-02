@@ -3,7 +3,7 @@
 -- =============================================================================
 -- Requires:
 --   20261202134220_organization_entitlements.sql
---   20261202150000_free_access_no_organization_cap.sql
+--   20261202144205_free_access_no_organization_cap.sql
 --
 -- Assertions RAISE EXCEPTION on failure. One transaction → ROLLBACK.
 -- Does not disable triggers. Does not persist Production changes.
