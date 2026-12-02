@@ -5,19 +5,9 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { signUpAction, type AuthActionResult } from "@/modules/auth/actions";
-import {
-  SIGNUP_INDUSTRIES,
-  SIGNUP_INDUSTRY_LABELS,
-} from "@/modules/auth/signup-schema";
 import { cn } from "@/lib/utils";
 
 const initialState: AuthActionResult = {};
-
-const selectClass = cn(
-  "flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1",
-  "text-sm shadow-sm transition-colors focus-visible:outline-none",
-  "focus-visible:ring-1 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
-);
 
 const textareaClass = cn(
   "flex min-h-[72px] w-full rounded-md border border-input bg-transparent px-3 py-2",
@@ -113,28 +103,6 @@ export function SignUpForm() {
           <FieldError errors={state.fieldErrors?.companyName} />
         </div>
 
-        <div className="space-y-1.5">
-          <Label htmlFor="industry">Industry</Label>
-          <select
-            id="industry"
-            name="industry"
-            className={selectClass}
-            required
-            disabled={isPending}
-            defaultValue=""
-          >
-            <option value="" disabled>
-              Select industry
-            </option>
-            {SIGNUP_INDUSTRIES.map((industry) => (
-              <option key={industry} value={industry}>
-                {SIGNUP_INDUSTRY_LABELS[industry]}
-              </option>
-            ))}
-          </select>
-          <FieldError errors={state.fieldErrors?.industry} />
-        </div>
-
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <div className="space-y-1.5">
             <Label htmlFor="country">Country</Label>
@@ -175,18 +143,11 @@ export function SignUpForm() {
           />
           <FieldError errors={state.fieldErrors?.website} />
         </div>
-      </fieldset>
-
-      <fieldset className="space-y-3">
-        <legend className="text-xs font-semibold tracking-[0.12em] uppercase text-muted-foreground">
-          Business context
-          <span className="ml-2 font-normal normal-case tracking-normal text-muted-foreground/80">
-            optional
-          </span>
-        </legend>
 
         <div className="space-y-1.5">
-          <Label htmlFor="businessDescription">Business description</Label>
+          <Label htmlFor="businessDescription">
+            Business description (optional)
+          </Label>
           <textarea
             id="businessDescription"
             name="businessDescription"
@@ -197,34 +158,6 @@ export function SignUpForm() {
             maxLength={2000}
           />
           <FieldError errors={state.fieldErrors?.businessDescription} />
-        </div>
-
-        <div className="space-y-1.5">
-          <Label htmlFor="offeringSummary">Products or services</Label>
-          <textarea
-            id="offeringSummary"
-            name="offeringSummary"
-            className={textareaClass}
-            placeholder="What you sell to customers"
-            disabled={isPending}
-            rows={2}
-            maxLength={2000}
-          />
-          <FieldError errors={state.fieldErrors?.offeringSummary} />
-        </div>
-
-        <div className="space-y-1.5">
-          <Label htmlFor="targetCustomers">Target customers</Label>
-          <textarea
-            id="targetCustomers"
-            name="targetCustomers"
-            className={textareaClass}
-            placeholder="Who you sell to"
-            disabled={isPending}
-            rows={2}
-            maxLength={1000}
-          />
-          <FieldError errors={state.fieldErrors?.targetCustomers} />
         </div>
       </fieldset>
 
