@@ -50,6 +50,7 @@ describe("PENDING_CONFIRMATION_SECRET policy", () => {
   const originalVercelEnv = process.env.VERCEL_ENV;
   const originalServiceRole = process.env.SUPABASE_SERVICE_ROLE_KEY;
   const originalPending = process.env.PENDING_CONFIRMATION_SECRET;
+  const originalBootstrapEmail = process.env.PLATFORM_ADMIN_BOOTSTRAP_EMAIL;
 
   afterEach(() => {
     if (originalVercelEnv === undefined) {
@@ -66,6 +67,11 @@ describe("PENDING_CONFIRMATION_SECRET policy", () => {
       delete process.env.PENDING_CONFIRMATION_SECRET;
     } else {
       process.env.PENDING_CONFIRMATION_SECRET = originalPending;
+    }
+    if (originalBootstrapEmail === undefined) {
+      delete process.env.PLATFORM_ADMIN_BOOTSTRAP_EMAIL;
+    } else {
+      process.env.PLATFORM_ADMIN_BOOTSTRAP_EMAIL = originalBootstrapEmail;
     }
     vi.resetModules();
   });
@@ -113,5 +119,42 @@ describe("PENDING_CONFIRMATION_SECRET policy", () => {
     expect(mod.serverEnv.PENDING_CONFIRMATION_SECRET).not.toBe(
       mod.serverEnv.SUPABASE_SERVICE_ROLE_KEY
     );
+  });
+
+  it("allows startup when the platform admin bootstrap email is unset", async () => {
+    process.env.SUPABASE_SERVICE_ROLE_KEY = "service-role-key";
+    delete process.env.PLATFORM_ADMIN_BOOTSTRAP_EMAIL;
+
+    const mod = await loadEnvModule();
+    expect(mod.readPlatformAdminBootstrapEmail()).toBeUndefined();
+  });
+
+  it("rejects an invalid platform admin bootstrap email at startup", async () => {
+    process.env.SUPABASE_SERVICE_ROLE_KEY = "service-role-key";
+    process.env.PLATFORM_ADMIN_BOOTSTRAP_EMAIL = "not-an-email";
+
+    await expect(loadEnvModule()).rejects.toThrow(
+      /PLATFORM_ADMIN_BOOTSTRAP_EMAIL/
+    );
+  });
+
+  it("still checks the bootstrap email when the production secret is valid", async () => {
+    process.env.VERCEL_ENV = "production";
+    process.env.SUPABASE_SERVICE_ROLE_KEY = "service-role-key";
+    process.env.PENDING_CONFIRMATION_SECRET =
+      "production-pending-confirmation-secret-value";
+    process.env.PLATFORM_ADMIN_BOOTSTRAP_EMAIL = "not-an-email";
+
+    await expect(loadEnvModule()).rejects.toThrow(
+      /PLATFORM_ADMIN_BOOTSTRAP_EMAIL/
+    );
+  });
+
+  it("normalizes a valid platform admin bootstrap email", async () => {
+    process.env.SUPABASE_SERVICE_ROLE_KEY = "service-role-key";
+    process.env.PLATFORM_ADMIN_BOOTSTRAP_EMAIL = "  Admin@Example.com ";
+
+    const mod = await loadEnvModule();
+    expect(mod.readPlatformAdminBootstrapEmail()).toBe("admin@example.com");
   });
 });
