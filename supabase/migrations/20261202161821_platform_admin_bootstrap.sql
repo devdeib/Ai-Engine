@@ -1,7 +1,7 @@
 -- =============================================================================
 -- Migration: Secure first platform-admin bootstrap
 -- Created:   2026-12-02
--- Version:   20261202190000
+-- Version:   20261202161821
 -- Depends-on: 20261202144205_free_access_no_organization_cap.sql
 --             20261202134220_organization_entitlements.sql
 --
