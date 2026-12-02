@@ -55,7 +55,8 @@ describe("bootstrap_first_platform_admin SQL contract", () => {
 
   it("restricts execution to service_role", () => {
     expect(migration).toContain("SECURITY DEFINER");
-    expect(migration).toContain("SET search_path = pg_catalog, public");
+    expect(migration).toContain("SET search_path = pg_catalog, pg_temp");
+    expect(body).not.toContain("SET search_path = pg_catalog, public");
     expect(migration).toContain(
       "REVOKE ALL ON FUNCTION public.bootstrap_first_platform_admin(UUID) FROM PUBLIC;"
     );
@@ -108,14 +109,25 @@ describe("bootstrap_first_platform_admin SQL contract", () => {
   });
 
   it("cannot add a second administrator or a duplicate audit event", () => {
+    const countLookup = body.indexOf("SELECT COUNT(*)::integer");
+    const singleRowLookup = body.indexOf("SELECT user_id");
+    const limitOne = body.indexOf("LIMIT 1");
     const idempotent = body.indexOf("v_count = 1 AND v_existing = p_user_id");
     const insertAdmin = body.indexOf("INSERT INTO public.platform_admins");
-    expect(idempotent).toBeGreaterThan(0);
+    expect(body).not.toMatch(/MIN\s*\(\s*user_id\s*\)/i);
+    expect(countLookup).toBeGreaterThan(0);
+    expect(singleRowLookup).toBeGreaterThan(countLookup);
+    expect(limitOne).toBeGreaterThan(singleRowLookup);
+    expect(body.slice(countLookup, singleRowLookup)).toContain("v_count = 1 THEN");
+    expect(idempotent).toBeGreaterThan(limitOne);
     expect(idempotent).toBeLessThan(insertAdmin);
     expect(body.slice(idempotent, insertAdmin)).toContain("'idempotent', true");
     expect(body.slice(idempotent, insertAdmin)).not.toContain("INSERT INTO");
     expect(body).toContain("ALREADY_BOOTSTRAPPED");
     expect(body).toContain("v_count <> 0");
+    expect(body).toContain("FROM auth.users");
+    expect(body).toContain("FROM public.platform_admins");
+    expect(body).toContain("INSERT INTO public.platform_admin_events");
   });
 });
 

@@ -31,7 +31,7 @@ CREATE OR REPLACE FUNCTION public.bootstrap_first_platform_admin(
 RETURNS JSONB
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = pg_catalog, public
+SET search_path = pg_catalog, pg_temp
 AS $$
 DECLARE
   v_count INTEGER;
@@ -39,9 +39,9 @@ DECLARE
   v_event_id UUID;
 BEGIN
   IF p_user_id IS NULL THEN
-    RETURN jsonb_build_object(
+    RETURN pg_catalog.jsonb_build_object(
       'ok', false,
-      'error', jsonb_build_object(
+      'error', pg_catalog.jsonb_build_object(
         'code', 'INVALID_INPUT',
         'message', 'user_id is required'
       )
@@ -52,22 +52,30 @@ BEGIN
   PERFORM pg_catalog.pg_advisory_xact_lock(814271, 1);
 
   IF NOT EXISTS (SELECT 1 FROM auth.users WHERE id = p_user_id) THEN
-    RETURN jsonb_build_object(
+    RETURN pg_catalog.jsonb_build_object(
       'ok', false,
-      'error', jsonb_build_object(
+      'error', pg_catalog.jsonb_build_object(
         'code', 'USER_NOT_FOUND',
         'message', 'auth user not found'
       )
     );
   END IF;
 
-  SELECT COUNT(*)::integer, MIN(user_id)
-  INTO v_count, v_existing
+  -- COUNT is version-safe. MIN(uuid) is not available on PostgreSQL 15.
+  SELECT COUNT(*)::integer
+  INTO v_count
   FROM public.platform_admins;
+
+  IF v_count = 1 THEN
+    SELECT user_id
+    INTO v_existing
+    FROM public.platform_admins
+    LIMIT 1;
+  END IF;
 
   -- Same administrator calling again: do not insert a second row or event.
   IF v_count = 1 AND v_existing = p_user_id THEN
-    RETURN jsonb_build_object(
+    RETURN pg_catalog.jsonb_build_object(
       'ok', true,
       'idempotent', true,
       'user_id', p_user_id,
@@ -76,9 +84,9 @@ BEGIN
   END IF;
 
   IF v_count <> 0 THEN
-    RETURN jsonb_build_object(
+    RETURN pg_catalog.jsonb_build_object(
       'ok', false,
-      'error', jsonb_build_object(
+      'error', pg_catalog.jsonb_build_object(
         'code', 'ALREADY_BOOTSTRAPPED',
         'message', 'platform admin bootstrap is no longer available'
       )
@@ -104,11 +112,11 @@ BEGIN
     p_user_id,
     'bootstrap',
     p_user_id,
-    jsonb_build_object('source', 'bootstrap_first_platform_admin')
+    pg_catalog.jsonb_build_object('source', 'bootstrap_first_platform_admin')
   )
   RETURNING id INTO v_event_id;
 
-  RETURN jsonb_build_object(
+  RETURN pg_catalog.jsonb_build_object(
     'ok', true,
     'idempotent', false,
     'user_id', p_user_id,
