@@ -6,11 +6,18 @@
 --   1) expiry helper + STABLE volatility
 --   2) public_signup_enabled blocks new admits
 --   3) idempotent re-admit while signup disabled
---   4) switch check under quota lock (disable vs admit serialization)
+--   4) switch check under the quota lock (same-transaction observation)
 --   5) missing Auth user does not soft-delete org
 --   6) non-owner cannot trigger cleanup
 --   7) owner+org cleanup succeeds
---   8) cleanup + audit are transactional (savepoint rollback)
+--   8) cleanup RPC + audit roll back atomically via SAVEPOINT
+--   9) quota-first lock order shared by try_admit + finalize
+--  10) pilot_admit / try_admit rejected for soft-deleted orgs
+--  11) finalize rejects existing pilot_free organizations
+--
+-- LIMITATION: This suite does NOT run true multi-session concurrency tests.
+-- Same-transaction lock/switch simulations are correctness checks only and
+-- must not be described as concurrent integration coverage.
 --
 -- This file is NOT executed by Vitest in the Cloud Agent environment.
 
@@ -147,8 +154,8 @@ SELECT public.try_admit_pilot_organization(
 ) ->> 'idempotent' AS admit_a_idempotent_while_disabled; -- true
 
 -- ---------------------------------------------------------------------------
--- 4. Concurrent disable vs admit cannot bypass the switch (same-lock model)
---    Simulated: disable under lock, then admit must observe disabled flag.
+-- 4. Same-transaction switch observation under the quota lock
+--    (NOT a multi-session concurrency test — see header LIMITATION.)
 -- ---------------------------------------------------------------------------
 
 SELECT public.mutate_organization_entitlement(
@@ -157,7 +164,7 @@ SELECT public.mutate_organization_entitlement(
   'platform_admin'
 ) AS revoke_c_again;
 
-SELECT public.set_public_signup_enabled(true, NULL, 'reopen for race sim')
+SELECT public.set_public_signup_enabled(true, NULL, 'reopen for lock sim')
   AS reopen_signup;
 
 -- Hold the quota lock, flip the switch off, then attempt admit in-lock.
@@ -183,6 +190,23 @@ BEGIN
   END IF;
 END;
 $$;
+
+-- ---------------------------------------------------------------------------
+-- 9. Quota-first lock order (source inspection)
+-- ---------------------------------------------------------------------------
+
+SELECT
+  p.proname,
+  position('_lock_pilot_quota' in pg_get_functiondef(p.oid)) AS quota_lock_pos,
+  position('FROM public.organizations' in pg_get_functiondef(p.oid)) AS org_pos,
+  position('FROM public.organization_entitlements' in pg_get_functiondef(p.oid)) AS ent_pos
+FROM pg_proc p
+JOIN pg_namespace n ON n.oid = p.pronamespace
+WHERE n.nspname = 'public'
+  AND p.proname IN ('try_admit_pilot_organization', 'finalize_signup_quota_loser')
+ORDER BY p.proname;
+-- expect: for both functions, quota_lock_pos > 0 and quota_lock_pos < org_pos
+--         (finalize also has org_pos < ent_pos)
 
 -- ---------------------------------------------------------------------------
 -- Suspension preserved (regression) on org d (keep a as pilot_free)
@@ -355,37 +379,7 @@ FROM auth.users
 WHERE id = (SELECT user_id FROM _ent_test_users WHERE label = 'other'); -- true
 RELEASE SAVEPOINT before_non_owner;
 
--- 8. Transactional cleanup: force failure after soft-delete via savepoint rollback
-SAVEPOINT cleanup_tx;
-UPDATE public.organizations
-SET deleted_at = NOW()
-WHERE id = (SELECT org_id FROM _ent_test_orgs WHERE label = 'cleanup');
-
-INSERT INTO public.organization_entitlement_events (
-  organization_id,
-  actor_type,
-  action,
-  metadata
-)
-VALUES (
-  (SELECT org_id FROM _ent_test_orgs WHERE label = 'cleanup'),
-  'signup',
-  'signup_race_loser_cleanup',
-  '{"sim":"partial"}'::jsonb
-);
-ROLLBACK TO SAVEPOINT cleanup_tx;
-
-SELECT deleted_at IS NULL AS cleanup_tx_rolled_back
-FROM public.organizations
-WHERE id = (SELECT org_id FROM _ent_test_orgs WHERE label = 'cleanup'); -- true
-
-SELECT COUNT(*) = 0 AS partial_audit_absent
-FROM public.organization_entitlement_events
-WHERE organization_id = (SELECT org_id FROM _ent_test_orgs WHERE label = 'cleanup')
-  AND action = 'signup_race_loser_cleanup'
-  AND metadata ->> 'sim' = 'partial'; -- true
-
--- Pilot cleanup must be rejected before the happy-path soft-delete.
+-- 11. Cleanup rejection for existing pilot organizations
 SELECT public.mutate_organization_entitlement(
   (SELECT org_id FROM _ent_test_orgs WHERE label = 'cleanup'),
   'pilot_admit',
@@ -401,11 +395,67 @@ SELECT deleted_at IS NULL AS cleanup_org_not_deleted_after_pilot_reject
 FROM public.organizations
 WHERE id = (SELECT org_id FROM _ent_test_orgs WHERE label = 'cleanup'); -- true
 
+SELECT banned_until IS NULL AS owner_not_banned_after_pilot_reject
+FROM auth.users
+WHERE id = (SELECT user_id FROM _ent_test_users WHERE label = 'owner'); -- true
+
 SELECT public.mutate_organization_entitlement(
   (SELECT org_id FROM _ent_test_orgs WHERE label = 'cleanup'),
   'revoke_pilot',
   'platform_admin'
 ) AS cleanup_revoke_pilot;
+
+-- 8. Atomic rollback of the actual cleanup RPC (not manual UPDATE/INSERT)
+SAVEPOINT cleanup_rpc_tx;
+SELECT public.finalize_signup_quota_loser(
+  (SELECT org_id FROM _ent_test_orgs WHERE label = 'cleanup'),
+  (SELECT user_id FROM _ent_test_users WHERE label = 'owner')
+) AS cleanup_rpc_inside_savepoint; -- ok=true inside savepoint
+
+SELECT deleted_at IS NOT NULL AS cleanup_visible_before_rollback
+FROM public.organizations
+WHERE id = (SELECT org_id FROM _ent_test_orgs WHERE label = 'cleanup'); -- true
+
+ROLLBACK TO SAVEPOINT cleanup_rpc_tx;
+
+SELECT deleted_at IS NULL AS cleanup_org_restored_after_rpc_rollback
+FROM public.organizations
+WHERE id = (SELECT org_id FROM _ent_test_orgs WHERE label = 'cleanup'); -- true
+
+SELECT
+  banned_until IS NULL
+  OR banned_until <= NOW() AS owner_ban_restored_after_rpc_rollback
+FROM auth.users
+WHERE id = (SELECT user_id FROM _ent_test_users WHERE label = 'owner'); -- true
+
+SELECT COUNT(*) = 0 AS cleanup_audit_absent_after_rpc_rollback
+FROM public.organization_entitlement_events
+WHERE organization_id = (SELECT org_id FROM _ent_test_orgs WHERE label = 'cleanup')
+  AND action = 'signup_race_loser_cleanup'; -- true
+
+-- 10. Soft-deleted organizations cannot be pilot-admitted
+SELECT public.set_public_signup_enabled(true, NULL, 'enable for soft-delete admit tests')
+  AS enable_signup_for_deleted_tests;
+
+UPDATE public.organizations
+SET deleted_at = NOW(), updated_at = NOW()
+WHERE id = (SELECT org_id FROM _ent_test_orgs WHERE label = 'd');
+
+SELECT public.mutate_organization_entitlement(
+  (SELECT org_id FROM _ent_test_orgs WHERE label = 'd'),
+  'pilot_admit',
+  'platform_admin'
+) -> 'error' ->> 'code' AS soft_deleted_mutate_pilot; -- ORG_DELETED
+
+SELECT public.try_admit_pilot_organization(
+  (SELECT org_id FROM _ent_test_orgs WHERE label = 'd'),
+  'signup'
+) -> 'error' ->> 'code' AS soft_deleted_try_admit; -- ORG_DELETED
+
+-- Restore org d for any later checks (still inside outer TX)
+UPDATE public.organizations
+SET deleted_at = NULL, updated_at = NOW()
+WHERE id = (SELECT org_id FROM _ent_test_orgs WHERE label = 'd');
 
 -- 7. Happy path: owner + org cleanup succeeds (includes audit)
 SELECT public.finalize_signup_quota_loser(

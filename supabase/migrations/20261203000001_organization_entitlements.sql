@@ -489,9 +489,13 @@ BEGIN
     RETURN public._entitlement_error('ORG_NOT_FOUND', 'organization not found');
   END IF;
 
-  IF v_org_deleted_at IS NOT NULL AND p_action <> 'expire' THEN
-    -- Soft-deleted orgs are fail-closed; allow expire/no-op style reads via expire.
-    NULL; -- still allow mutations for cleanup paths; access remains denied
+  -- Soft-deleted organizations must not receive new pilot admissions.
+  -- Other actions (e.g. revoke/suspend/expire/admin cleanup) remain available.
+  IF p_action = 'pilot_admit' AND v_org_deleted_at IS NOT NULL THEN
+    RETURN public._entitlement_error(
+      'ORG_DELETED',
+      'pilot_admit rejected because the organization is soft-deleted'
+    );
   END IF;
 
   v_pilot_ops := p_action IN (
@@ -872,6 +876,7 @@ SET search_path = public
 AS $$
 DECLARE
   v_quota public.organization_entitlement_pilot_quota%ROWTYPE;
+  v_org_deleted_at TIMESTAMPTZ;
   v_row public.organization_entitlements%ROWTYPE;
   v_result JSONB;
 BEGIN
@@ -879,8 +884,25 @@ BEGIN
     RETURN public._entitlement_error('INVALID_INPUT', 'organization_id is required');
   END IF;
 
-  -- Serialize all pilot admissions on the singleton quota row first.
+  -- Lock order: quota → organization → entitlement (matches finalize).
   v_quota := public._lock_pilot_quota();
+
+  SELECT deleted_at
+  INTO v_org_deleted_at
+  FROM public.organizations
+  WHERE id = p_organization_id
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RETURN public._entitlement_error('ORG_NOT_FOUND', 'organization not found');
+  END IF;
+
+  IF v_org_deleted_at IS NOT NULL THEN
+    RETURN public._entitlement_error(
+      'ORG_DELETED',
+      'pilot admission rejected because the organization is soft-deleted'
+    );
+  END IF;
 
   SELECT *
   INTO v_row
@@ -1063,6 +1085,7 @@ SECURITY DEFINER
 SET search_path = public
 AS $$
 DECLARE
+  v_quota public.organization_entitlement_pilot_quota%ROWTYPE;
   v_org public.organizations%ROWTYPE;
   v_ent public.organization_entitlements%ROWTYPE;
   v_has_entitlement BOOLEAN := FALSE;
@@ -1078,7 +1101,9 @@ BEGIN
     );
   END IF;
 
-  -- ---- Validation phase (no mutations) ----
+  -- ---- Lock + validation phase (no mutations yet) ----
+  -- Lock order matches pilot admission: quota → organization → entitlement.
+  v_quota := public._lock_pilot_quota();
 
   SELECT *
   INTO v_org
@@ -1123,6 +1148,11 @@ BEGIN
       'REJECT',
       'cannot finalize quota loser for an admitted pilot organization'
     );
+  END IF;
+
+  -- v_quota remains locked for the remainder of this transaction (FOR UPDATE).
+  IF v_quota.id IS DISTINCT FROM 1 THEN
+    RETURN public._entitlement_error('REJECT', 'pilot quota singleton invariant broken');
   END IF;
 
   v_already_deleted := v_org.deleted_at IS NOT NULL;

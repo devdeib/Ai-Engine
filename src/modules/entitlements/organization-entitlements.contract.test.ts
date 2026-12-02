@@ -181,7 +181,7 @@ describe("organization entitlements migration contract (PR1)", () => {
 
   it("validates ownership before any quota-loser cleanup mutation", () => {
     const body = functionBody("finalize_signup_quota_loser");
-    expect(body).toContain("Validation phase (no mutations)");
+    expect(body).toContain("Lock + validation phase (no mutations yet)");
     expect(body).toContain("USER_NOT_FOUND");
     expect(body).toContain("OWNERSHIP_MISMATCH");
     expect(body).toContain("role = 'owner'");
@@ -194,6 +194,34 @@ describe("organization entitlements migration contract (PR1)", () => {
       body.indexOf("SET deleted_at = NOW()")
     );
     expect(body).toContain("cannot finalize quota loser for an admitted pilot");
+  });
+
+  it("uses quota-first lock ordering for try_admit and finalize", () => {
+    const tryAdmit = functionBody("try_admit_pilot_organization");
+    const finalize = functionBody("finalize_signup_quota_loser");
+
+    for (const body of [tryAdmit, finalize]) {
+      const quotaPos = body.indexOf("_lock_pilot_quota");
+      const orgPos = body.indexOf("FROM public.organizations");
+      const entPos = body.indexOf("FROM public.organization_entitlements");
+      expect(quotaPos).toBeGreaterThanOrEqual(0);
+      expect(orgPos).toBeGreaterThan(quotaPos);
+      expect(entPos).toBeGreaterThan(orgPos);
+    }
+  });
+
+  it("rejects pilot_admit for soft-deleted organizations", () => {
+    const mutate = functionBody("mutate_organization_entitlement");
+    expect(mutate).toContain("ORG_DELETED");
+    expect(mutate).toContain("p_action = 'pilot_admit'");
+    expect(mutate).toContain("v_org_deleted_at IS NOT NULL");
+    expect(mutate).toContain(
+      "pilot_admit rejected because the organization is soft-deleted"
+    );
+
+    const tryAdmit = functionBody("try_admit_pilot_organization");
+    expect(tryAdmit).toContain("ORG_DELETED");
+    expect(tryAdmit).toContain("v_org_deleted_at IS NOT NULL");
   });
 
   it("serializes pilot mutations with FOR UPDATE and recounts admitted_count", () => {
@@ -247,6 +275,12 @@ describe("organization entitlements migration contract (PR1)", () => {
     expect(sqlSuite).toContain("USER_NOT_FOUND");
     expect(sqlSuite).toContain("finalize_signup_quota_loser");
     expect(sqlSuite).toContain("signup_race_loser_cleanup");
-    expect(sqlSuite).toContain("ROLLBACK TO SAVEPOINT");
+    expect(sqlSuite).toContain("ROLLBACK TO SAVEPOINT cleanup_rpc_tx");
+    expect(sqlSuite).toContain("ORG_DELETED");
+    expect(sqlSuite).toContain("soft_deleted_mutate_pilot");
+    expect(sqlSuite).toContain("pilot_cleanup_rejected");
+    expect(sqlSuite).toContain(
+      "does NOT run true multi-session concurrency tests"
+    );
   });
 });
