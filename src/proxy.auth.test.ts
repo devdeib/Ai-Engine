@@ -63,6 +63,47 @@ describe("dashboard session gate", () => {
     );
   });
 
+  it("sends an anonymous visitor from /admin to login", async () => {
+    clientWithUser(null);
+    const response = await proxy(
+      new NextRequest("https://ai-engine-ecru.vercel.app/admin")
+    );
+    expect(response.status).toBe(307);
+    expect(response.headers.get("location")).toContain("/login");
+    expect(response.headers.get("location")).toContain("redirect=%2Fadmin");
+  });
+
+  it("sends an anonymous visitor from /admin/bootstrap to login", async () => {
+    clientWithUser(null);
+    const response = await proxy(
+      new NextRequest("https://ai-engine-ecru.vercel.app/admin/bootstrap")
+    );
+    expect(response.status).toBe(307);
+    expect(response.headers.get("location")).toContain("/login");
+  });
+
+  it("blocks an unverified session from /admin/bootstrap", async () => {
+    clientWithUser({ id: "user-1", email_confirmed_at: null });
+    const response = await proxy(
+      new NextRequest("https://ai-engine-ecru.vercel.app/admin/bootstrap")
+    );
+    expect(response.status).toBe(307);
+    expect(response.headers.get("location")).toBe(
+      "https://ai-engine-ecru.vercel.app/auth/check-email"
+    );
+  });
+
+  it("allows a confirmed session to reach /admin/bootstrap", async () => {
+    clientWithUser({
+      id: "user-1",
+      email_confirmed_at: "2026-12-01T10:00:00.000Z",
+    });
+    const response = await proxy(
+      new NextRequest("https://ai-engine-ecru.vercel.app/admin/bootstrap")
+    );
+    expect(response.headers.get("location")).toBeNull();
+  });
+
   it("does not bounce an unverified user from login to the dashboard", async () => {
     clientWithUser({ id: "user-1", email_confirmed_at: null });
     const response = await proxy(

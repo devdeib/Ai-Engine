@@ -3,7 +3,7 @@
  *
  * Responsibilities:
  * 1. Refresh the Supabase session on every request (keeps JWT from expiring).
- * 2. Protect dashboard routes — redirect unauthenticated users to /login.
+ * 2. Protect dashboard and /admin routes — redirect unauthenticated users to /login.
  * 3. Redirect authenticated users away from auth pages to /dashboard.
  *
  * The organization context is NOT resolved here — it is resolved lazily
@@ -17,7 +17,16 @@ import type { Database } from "@/lib/db/types";
 import { isEmailConfirmed } from "@/modules/auth/email-confirmation";
 
 const PROTECTED_PREFIX = "/dashboard";
+const ADMIN_PREFIX = "/admin";
 const AUTH_PATHS = ["/login", "/sign-up"];
+
+function requiresConfirmedSession(pathname: string): boolean {
+  return (
+    pathname.startsWith(PROTECTED_PREFIX) ||
+    pathname === ADMIN_PREFIX ||
+    pathname.startsWith(`${ADMIN_PREFIX}/`)
+  );
+}
 
 export async function proxy(request: NextRequest) {
   let response = NextResponse.next({
@@ -54,14 +63,16 @@ export async function proxy(request: NextRequest) {
   const confirmed = isEmailConfirmed(user);
 
   // Redirect unauthenticated users trying to access protected routes.
-  if (pathname.startsWith(PROTECTED_PREFIX) && !user) {
+  // /admin uses the same session gate. Platform-admin membership is checked
+  // in the page, not here, so the first allowlisted user can open bootstrap.
+  if (requiresConfirmedSession(pathname) && !user) {
     const loginUrl = new URL("/login", request.url);
     loginUrl.searchParams.set("redirect", pathname);
     return NextResponse.redirect(loginUrl);
   }
 
-  // Unverified sessions must not enter the tenant dashboard.
-  if (pathname.startsWith(PROTECTED_PREFIX) && user && !confirmed) {
+  // Unverified sessions must not enter the tenant dashboard or admin pages.
+  if (requiresConfirmedSession(pathname) && user && !confirmed) {
     return NextResponse.redirect(new URL("/auth/check-email", request.url));
   }
 
