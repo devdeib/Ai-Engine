@@ -74,18 +74,18 @@ export async function signUpAction(
     };
   }
 
+  // Industry, offering, and target customers are not collected at signup.
+  // Industry is forced to real_estate in toAuthSignupMetadata; sales-profile
+  // fields are configured later in organization settings.
   const raw = {
     email: formData.get("email"),
     password: formData.get("password"),
     fullName: formData.get("fullName"),
     companyName: formData.get("companyName"),
-    industry: formData.get("industry"),
     country: formData.get("country"),
     city: formData.get("city") ?? "",
     website: formData.get("website") ?? "",
     businessDescription: formData.get("businessDescription") ?? "",
-    offeringSummary: formData.get("offeringSummary") ?? "",
-    targetCustomers: formData.get("targetCustomers") ?? "",
   };
 
   const parsed = signUpSchema.safeParse(raw);

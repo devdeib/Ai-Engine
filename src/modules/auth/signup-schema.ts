@@ -1,6 +1,10 @@
 /**
  * Server-side signup validation for Company Onboarding V1.
  * Personal identity and company identity are validated separately.
+ *
+ * Industry is not collected at signup — ZEUS is a real-estate platform, so
+ * new organizations always receive the canonical real_estate value server-side.
+ * Sales-profile fields (offering / target customers) are configured later.
  */
 import { z } from "zod";
 
@@ -19,6 +23,9 @@ export const SIGNUP_INDUSTRIES = [
 ] as const;
 
 export type SignupIndustry = (typeof SIGNUP_INDUSTRIES)[number];
+
+/** Canonical industry for every new organization created via public signup. */
+export const DEFAULT_SIGNUP_INDUSTRY = "real_estate" satisfies SignupIndustry;
 
 export const SIGNUP_INDUSTRY_LABELS: Record<SignupIndustry, string> = {
   real_estate: "Real estate",
@@ -55,9 +62,6 @@ export const signUpSchema = z.object({
     .max(255, "Company name must be at most 255 characters"),
   email: z.string().trim().email("Invalid email address"),
   password: z.string().min(8, "Password must be at least 8 characters"),
-  industry: z.enum(SIGNUP_INDUSTRIES, {
-    error: "Industry is required",
-  }),
   country: z
     .string()
     .trim()
@@ -75,8 +79,6 @@ export const signUpSchema = z.object({
     )
     .optional(),
   businessDescription: optionalTrimmed(2000, "Business description"),
-  offeringSummary: optionalTrimmed(2000, "Products or services"),
-  targetCustomers: optionalTrimmed(1000, "Target customers"),
 });
 
 export type SignUpInput = z.infer<typeof signUpSchema>;
@@ -85,7 +87,8 @@ export function toAuthSignupMetadata(input: SignUpInput): Record<string, string>
   const metadata: Record<string, string> = {
     full_name: input.fullName,
     company_name: input.companyName,
-    industry: input.industry,
+    // Always set server-side — never trust a client-provided industry.
+    industry: DEFAULT_SIGNUP_INDUSTRY,
     country: input.country,
   };
 
@@ -93,12 +96,6 @@ export function toAuthSignupMetadata(input: SignUpInput): Record<string, string>
   if (input.website) metadata.website = input.website;
   if (input.businessDescription) {
     metadata.business_description = input.businessDescription;
-  }
-  if (input.offeringSummary) {
-    metadata.offering_summary = input.offeringSummary;
-  }
-  if (input.targetCustomers) {
-    metadata.target_customers = input.targetCustomers;
   }
 
   return metadata;

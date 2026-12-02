@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  DEFAULT_SIGNUP_INDUSTRY,
   signUpSchema,
   toAuthSignupMetadata,
 } from "@/modules/auth/signup-schema";
@@ -9,30 +10,28 @@ const valid = {
   companyName: "Marina Homes",
   email: "jane@marina.example",
   password: "long-enough-password",
-  industry: "real_estate" as const,
   country: "United Arab Emirates",
   city: "",
   website: "",
   businessDescription: "",
-  offeringSummary: "",
-  targetCustomers: "",
 };
 
 describe("signUpSchema", () => {
-  it("accepts a complete valid signup", () => {
+  it("accepts a complete valid signup without industry or sales-profile fields", () => {
     const parsed = signUpSchema.safeParse({
       ...valid,
       city: "Dubai",
       website: "https://marina.example",
       businessDescription: "Waterfront sales",
-      offeringSummary: "Apartments",
-      targetCustomers: "Investors",
     });
     expect(parsed.success).toBe(true);
     if (parsed.success) {
       expect(parsed.data.companyName).toBe("Marina Homes");
       expect(parsed.data.fullName).toBe("Jane Doe");
       expect(parsed.data.city).toBe("Dubai");
+      expect(parsed.data).not.toHaveProperty("industry");
+      expect(parsed.data).not.toHaveProperty("offeringSummary");
+      expect(parsed.data).not.toHaveProperty("targetCustomers");
     }
   });
 
@@ -42,6 +41,7 @@ describe("signUpSchema", () => {
     if (parsed.success) {
       expect(parsed.data.city).toBeUndefined();
       expect(parsed.data.website).toBeUndefined();
+      expect(parsed.data.businessDescription).toBeUndefined();
     }
   });
 
@@ -73,24 +73,27 @@ describe("signUpSchema", () => {
     expect(parsed.success).toBe(false);
   });
 
-  it("rejects an invalid industry", () => {
+  it("ignores client-supplied industry in the validated payload shape", () => {
     const parsed = signUpSchema.safeParse({
       ...valid,
-      industry: "spaceships",
+      industry: "finance",
     });
-    expect(parsed.success).toBe(false);
+    expect(parsed.success).toBe(true);
+    if (parsed.success) {
+      expect(parsed.data).not.toHaveProperty("industry");
+    }
   });
 });
 
 describe("toAuthSignupMetadata", () => {
-  it("maps personal and company fields independently", () => {
+  it("maps personal and company fields and forces real_estate industry", () => {
     const parsed = signUpSchema.parse({
       ...valid,
       city: "Dubai",
       website: "https://marina.example",
-      offeringSummary: "Villas",
-      targetCustomers: "Families",
+      businessDescription: "Waterfront sales",
     });
+    expect(DEFAULT_SIGNUP_INDUSTRY).toBe("real_estate");
     expect(toAuthSignupMetadata(parsed)).toEqual({
       full_name: "Jane Doe",
       company_name: "Marina Homes",
@@ -98,8 +101,15 @@ describe("toAuthSignupMetadata", () => {
       country: "United Arab Emirates",
       city: "Dubai",
       website: "https://marina.example",
-      offering_summary: "Villas",
-      target_customers: "Families",
+      business_description: "Waterfront sales",
     });
+  });
+
+  it("does not invent offering_summary or target_customers", () => {
+    const parsed = signUpSchema.parse(valid);
+    const metadata = toAuthSignupMetadata(parsed);
+    expect(metadata).not.toHaveProperty("offering_summary");
+    expect(metadata).not.toHaveProperty("target_customers");
+    expect(metadata.industry).toBe("real_estate");
   });
 });

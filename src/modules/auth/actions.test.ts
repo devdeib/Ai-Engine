@@ -39,13 +39,10 @@ const validSignup = {
   password: "long-enough-password",
   fullName: "Pilot User",
   companyName: "Pilot Realty",
-  industry: "real_estate",
   country: "United Arab Emirates",
   city: "Dubai",
   website: "https://pilot.example",
   businessDescription: "Residential brokerage",
-  offeringSummary: "Apartments and villas",
-  targetCustomers: "End users and investors",
 };
 
 describe("signUpAction", () => {
@@ -106,17 +103,106 @@ describe("signUpAction", () => {
         data: {
           full_name: validSignup.fullName,
           company_name: validSignup.companyName,
-          industry: validSignup.industry,
+          industry: "real_estate",
           country: validSignup.country,
           city: validSignup.city,
           website: validSignup.website,
           business_description: validSignup.businessDescription,
-          offering_summary: validSignup.offeringSummary,
-          target_customers: validSignup.targetCustomers,
         },
       },
     });
     expect(redirect).toHaveBeenCalledWith("/dashboard");
+  });
+
+  it("forces real_estate industry and ignores client industry / sales-profile fields", async () => {
+    process.env.ALLOW_PUBLIC_SIGNUP = "true";
+    const signUp = vi.fn().mockResolvedValue({
+      data: {
+        user: { id: "user-1", identities: [{ id: "id-1" }] },
+        session: { access_token: "session-token" },
+      },
+      error: null,
+    });
+    vi.mocked(createClient).mockResolvedValue({
+      auth: { signUp },
+    } as never);
+
+    await expect(
+      signUpAction(
+        {},
+        form({
+          ...validSignup,
+          industry: "finance",
+          offeringSummary: "Should not be sent",
+          targetCustomers: "Should not be sent",
+        })
+      )
+    ).rejects.toThrow("NEXT_REDIRECT");
+
+    expect(signUp).toHaveBeenCalledWith({
+      email: validSignup.email,
+      password: validSignup.password,
+      options: {
+        emailRedirectTo: "https://ai-engine-ecru.vercel.app/auth/confirm",
+        data: {
+          full_name: validSignup.fullName,
+          company_name: validSignup.companyName,
+          industry: "real_estate",
+          country: validSignup.country,
+          city: validSignup.city,
+          website: validSignup.website,
+          business_description: validSignup.businessDescription,
+        },
+      },
+    });
+    const metadata = signUp.mock.calls[0]?.[0]?.options?.data as Record<
+      string,
+      string
+    >;
+    expect(metadata).not.toHaveProperty("offering_summary");
+    expect(metadata).not.toHaveProperty("target_customers");
+  });
+
+  it("succeeds without optional city, website, or business description", async () => {
+    process.env.ALLOW_PUBLIC_SIGNUP = "true";
+    const signUp = vi.fn().mockResolvedValue({
+      data: {
+        user: { id: "user-1", identities: [{ id: "id-1" }] },
+        session: null,
+      },
+      error: null,
+    });
+    vi.mocked(createClient).mockResolvedValue({
+      auth: { signUp },
+    } as never);
+
+    await expect(
+      signUpAction(
+        {},
+        form({
+          email: validSignup.email,
+          password: validSignup.password,
+          fullName: validSignup.fullName,
+          companyName: validSignup.companyName,
+          country: validSignup.country,
+        })
+      )
+    ).rejects.toThrow("NEXT_REDIRECT");
+
+    expect(signUp).toHaveBeenCalledWith({
+      email: validSignup.email,
+      password: validSignup.password,
+      options: {
+        emailRedirectTo: "https://ai-engine-ecru.vercel.app/auth/confirm",
+        data: {
+          full_name: validSignup.fullName,
+          company_name: validSignup.companyName,
+          industry: "real_estate",
+          country: validSignup.country,
+        },
+      },
+    });
+    expect(redirect).toHaveBeenCalledWith("/auth/check-email");
   });
 
   it("redirects to check-email when email confirmation is required", async () => {
