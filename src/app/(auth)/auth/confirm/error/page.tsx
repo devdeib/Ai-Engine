@@ -9,7 +9,7 @@ const MESSAGES: Record<ConfirmFailureReason, string> = {
     "This confirmation link type is not supported. Ask an operator for a new recovery email.",
   invalid: "This confirmation link is invalid. Ask an operator for a new recovery email.",
   expired:
-    "This link has expired or was already used. Ask an operator for a new recovery email.",
+    "This link has expired or was already used. For signup verification, request a new confirmation email from the check-email page. For invites or password recovery, ask an operator for a fresh email.",
 };
 
 export default async function ConfirmErrorPage({
@@ -27,12 +27,20 @@ export default async function ConfirmErrorPage({
     <div className="text-center">
       <h1 className="text-2xl font-semibold tracking-tight">Link not valid</h1>
       <p className="mt-3 text-sm text-muted-foreground">{message}</p>
-      <a
-        href="/login"
-        className="mt-6 inline-block text-sm font-medium text-primary hover:text-zeus-blue hover:underline underline-offset-4"
-      >
-        Return to sign in
-      </a>
+      <div className="mt-6 flex flex-col items-center gap-3 text-sm">
+        <a
+          href="/auth/check-email"
+          className="font-medium text-primary hover:text-zeus-blue hover:underline underline-offset-4"
+        >
+          Request a new confirmation email
+        </a>
+        <a
+          href="/login"
+          className="font-medium text-primary hover:text-zeus-blue hover:underline underline-offset-4"
+        >
+          Return to sign in
+        </a>
+      </div>
     </div>
   );
 }

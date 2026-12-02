@@ -24,7 +24,16 @@ vi.mock("@/lib/env", () => ({
 
 import { createClient } from "@/lib/supabase/server";
 import { redirect } from "next/navigation";
-import { signInAction, signUpAction } from "@/modules/auth/actions";
+import { logger } from "@/lib/logger";
+import {
+  resendSignupConfirmationAction,
+  signInAction,
+  signUpAction,
+} from "@/modules/auth/actions";
+import {
+  GENERIC_RESEND_RATE_LIMIT_MESSAGE,
+  GENERIC_RESEND_SUCCESS_MESSAGE,
+} from "@/modules/auth/resend-confirmation";
 
 function form(fields: Record<string, string>): FormData {
   const data = new FormData();
@@ -299,5 +308,110 @@ describe("signInAction", () => {
       )
     ).rejects.toThrow("NEXT_REDIRECT");
     expect(redirect).toHaveBeenCalledWith("/auth/check-email");
+  });
+});
+
+describe("resendSignupConfirmationAction", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it("resends a signup confirmation with the existing confirm redirect URL", async () => {
+    const resend = vi.fn().mockResolvedValue({ data: {}, error: null });
+    vi.mocked(createClient).mockResolvedValue({
+      auth: { resend },
+    } as never);
+
+    const result = await resendSignupConfirmationAction(
+      {},
+      form({ email: "  Pilot@Example.COM " })
+    );
+
+    expect(result).toEqual({ success: GENERIC_RESEND_SUCCESS_MESSAGE });
+    expect(resend).toHaveBeenCalledWith({
+      type: "signup",
+      email: "pilot@example.com",
+      options: {
+        emailRedirectTo: "https://ai-engine-ecru.vercel.app/auth/confirm",
+      },
+    });
+    expect(redirect).not.toHaveBeenCalled();
+  });
+
+  it("returns field errors for a missing email", async () => {
+    const result = await resendSignupConfirmationAction(
+      {},
+      form({ email: "" })
+    );
+    expect(result.fieldErrors?.email).toBeDefined();
+    expect(createClient).not.toHaveBeenCalled();
+  });
+
+  it("returns field errors for an invalid email", async () => {
+    const result = await resendSignupConfirmationAction(
+      {},
+      form({ email: "not-an-email" })
+    );
+    expect(result.fieldErrors?.email).toBeDefined();
+    expect(createClient).not.toHaveBeenCalled();
+  });
+
+  it("returns a rate-limit message without leaking Auth details", async () => {
+    const resend = vi.fn().mockResolvedValue({
+      data: {},
+      error: { message: "over_email_send_rate_limit" },
+    });
+    vi.mocked(createClient).mockResolvedValue({
+      auth: { resend },
+    } as never);
+
+    const result = await resendSignupConfirmationAction(
+      {},
+      form({ email: "pilot@example.com" })
+    );
+
+    expect(result).toEqual({ error: GENERIC_RESEND_RATE_LIMIT_MESSAGE });
+    expect(JSON.stringify(result)).not.toContain("over_email_send_rate_limit");
+    expect(logger.warn).toHaveBeenCalled();
+  });
+
+  it("returns a generic success response for unknown Auth errors", async () => {
+    const resend = vi.fn().mockResolvedValue({
+      data: {},
+      error: { message: "User not found" },
+    });
+    vi.mocked(createClient).mockResolvedValue({
+      auth: { resend },
+    } as never);
+
+    const result = await resendSignupConfirmationAction(
+      {},
+      form({ email: "unknown@example.com" })
+    );
+
+    expect(result).toEqual({ success: GENERIC_RESEND_SUCCESS_MESSAGE });
+    expect(JSON.stringify(result)).not.toContain("User not found");
+    expect(JSON.stringify(vi.mocked(logger.warn).mock.calls)).not.toContain(
+      "unknown@example.com"
+    );
+    expect(redirect).not.toHaveBeenCalledWith("/dashboard");
+  });
+
+  it("does not call signUp or updateUser during resend", async () => {
+    const resend = vi.fn().mockResolvedValue({ data: {}, error: null });
+    const signUp = vi.fn();
+    const updateUser = vi.fn();
+    vi.mocked(createClient).mockResolvedValue({
+      auth: { resend, signUp, updateUser },
+    } as never);
+
+    await resendSignupConfirmationAction(
+      {},
+      form({ email: "pilot@example.com" })
+    );
+
+    expect(resend).toHaveBeenCalledTimes(1);
+    expect(signUp).not.toHaveBeenCalled();
+    expect(updateUser).not.toHaveBeenCalled();
   });
 });
