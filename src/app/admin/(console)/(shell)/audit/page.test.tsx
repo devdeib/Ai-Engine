@@ -37,6 +37,7 @@ const log: PlatformAuditLog = {
   page: 1,
   pageSize: 20,
   total: 2,
+  accessiblePageCount: 1,
   filters: {
     source: null,
     actorType: null,

@@ -15,7 +15,11 @@ vi.mock("@/lib/supabase/admin", () => ({
   createAdminClient: () => createAdminClient(),
 }));
 
-import { listPlatformAuditEvents } from "@/modules/platform-admin/audit-log";
+import {
+  accessibleAuditPageCount,
+  listPlatformAuditEvents,
+  maximumAccessibleAuditPage,
+} from "@/modules/platform-admin/audit-log";
 
 const P1 = "ffffffff-ffff-4fff-8fff-ffffffffffff";
 const E1 = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
@@ -280,6 +284,50 @@ describe("listPlatformAuditEvents", () => {
     const log = await listPlatformAuditEvents({ organizationId: "not-a-uuid" });
     expect(log).toMatchObject({ events: [], total: 0 });
     expect(createAdminClient).not.toHaveBeenCalled();
+  });
+
+  it("keeps a short log inside the accessible window", async () => {
+    const harness = adminClient({
+      queues: {
+        platform_admin_events: [{ data: [], error: null, count: 3 }],
+        organization_entitlement_events: [{ data: [], error: null, count: 1 }],
+      },
+    });
+    createAdminClient.mockReturnValue(harness.client);
+
+    const log = await listPlatformAuditEvents({ page: "1", pageSize: "20" });
+
+    expect(log.total).toBe(4);
+    expect(log.page).toBe(1);
+    expect(log.accessiblePageCount).toBe(1);
+    expect(accessibleAuditPageCount(4, 20)).toBe(1);
+    expect(maximumAccessibleAuditPage(20)).toBe(50);
+  });
+
+  it("clamps a page past the fetch window without shrinking the total", async () => {
+    const harness = adminClient({
+      queues: {
+        platform_admin_events: [{ data: [], error: null, count: 4000 }],
+        organization_entitlement_events: [{ data: [], error: null, count: 4000 }],
+      },
+    });
+    createAdminClient.mockReturnValue(harness.client);
+
+    const log = await listPlatformAuditEvents({ page: "999", pageSize: "20" });
+
+    expect(log.total).toBe(8000);
+    expect(log.page).toBe(50);
+    expect(log.accessiblePageCount).toBe(50);
+    expect(harness.calls).toContainEqual({
+      table: "platform_admin_events",
+      method: "range",
+      args: [0, 999],
+    });
+    expect(harness.calls).toContainEqual({
+      table: "organization_entitlement_events",
+      method: "range",
+      args: [0, 999],
+    });
   });
 
   it("hides database errors", async () => {

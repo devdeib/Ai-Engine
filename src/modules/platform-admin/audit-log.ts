@@ -41,6 +41,19 @@ const ACTIONS = new Set([
 
 const organizationIdSchema = z.string().uuid();
 
+/** Last page whose fetch window stays within MAX_WINDOW rows per source. */
+export function maximumAccessibleAuditPage(pageSize: number): number {
+  const size = Math.min(Math.max(pageSize, 1), MAX_PAGE_SIZE);
+  return Math.max(1, Math.floor(MAX_WINDOW / size));
+}
+
+/** Page count the log can actually open, given the total and the fetch window. */
+export function accessibleAuditPageCount(total: number, pageSize: number): number {
+  const size = Math.min(Math.max(pageSize, 1), MAX_PAGE_SIZE);
+  const byTotal = Math.max(1, Math.ceil(Math.max(total, 0) / size));
+  return Math.min(byTotal, maximumAccessibleAuditPage(size));
+}
+
 export interface PlatformAuditFilters {
   source: "platform_admin" | "organization_entitlement" | null;
   actorType: "platform_admin" | "system" | "signup" | "bootstrap" | null;
@@ -89,6 +102,8 @@ export interface PlatformAuditLog {
   page: number;
   pageSize: number;
   total: number;
+  /** Last page the bounded fetch window can serve. Never larger than the total requires. */
+  accessiblePageCount: number;
   filters: PlatformAuditFilters;
 }
 
@@ -172,7 +187,7 @@ export function parseAuditLogQuery(input: {
   organizationIdInvalid: boolean;
 } {
   const pageSize = Math.min(positiveInt(input.pageSize, DEFAULT_PAGE_SIZE), MAX_PAGE_SIZE);
-  const maxPage = Math.max(1, Math.floor(MAX_WINDOW / pageSize));
+  const maxPage = maximumAccessibleAuditPage(pageSize);
   const source = oneOf(input.source, SOURCES);
   const actorType = oneOf(input.actorType, ACTOR_TYPES);
   const action = oneOf(input.action, ACTIONS);
@@ -221,6 +236,7 @@ export async function listPlatformAuditEvents(input?: {
       page: query.page,
       pageSize: query.pageSize,
       total: 0,
+      accessiblePageCount: 1,
       filters: query.filters,
     };
   }
@@ -272,10 +288,12 @@ async function loadAuditLog(
   const pageDrafts = drafts.slice(offset, offset + pageSize);
   const identities = await loadIdentities(admin, pageDrafts);
 
+  const total = (platformResult.count ?? 0) + (entitlementResult.count ?? 0);
   return {
     page,
     pageSize,
-    total: (platformResult.count ?? 0) + (entitlementResult.count ?? 0),
+    total,
+    accessiblePageCount: accessibleAuditPageCount(total, pageSize),
     filters,
     events: pageDrafts.map((draft) => hydrate(draft, identities)),
   };

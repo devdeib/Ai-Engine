@@ -48,7 +48,9 @@ const SOURCE_LABELS: Record<string, string> = {
 };
 
 export function AuditLogView({ log }: { log: PlatformAuditLog }) {
-  const pageCount = Math.max(1, Math.ceil(log.total / log.pageSize));
+  const pageCount = log.accessiblePageCount;
+  const accessibleEvents = log.accessiblePageCount * log.pageSize;
+  const olderEventsHidden = log.total > accessibleEvents;
 
   return (
     <div className="mx-auto w-full max-w-6xl space-y-6">
@@ -58,11 +60,18 @@ export function AuditLogView({ log }: { log: PlatformAuditLog }) {
           Read-only record of platform administration and company access changes.
         </p>
         <p className="text-sm">
-          {log.total} {log.total === 1 ? "event" : "events"}
+          {log.total} {log.total === 1 ? "event" : "events"} match
         </p>
+        {olderEventsHidden ? (
+          <p className="max-w-2xl text-sm text-muted-foreground">
+            Only the latest {accessibleEvents} matching events can be paged
+            here. Narrow the filters to inspect older matching events.
+          </p>
+        ) : null}
       </div>
 
       <form method="get" action="/admin/audit" className="grid gap-3 rounded-lg border border-border bg-card p-4 sm:grid-cols-2 lg:grid-cols-5">
+        <input type="hidden" name="page" value="1" />
         <FilterSelect
           label="Source"
           name="source"
@@ -167,7 +176,7 @@ export function AuditLogView({ log }: { log: PlatformAuditLog }) {
         </div>
       )}
 
-      {log.total > log.pageSize ? (
+      {pageCount > 1 ? (
         <div className="flex items-center justify-between gap-3 text-sm">
           <p className="text-muted-foreground">
             Page {log.page} of {pageCount}
