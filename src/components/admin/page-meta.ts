@@ -25,7 +25,7 @@ export function getAdminPageMeta(pathname: string): AdminPageMeta {
   if (pathname === "/admin/audit" || pathname.startsWith("/admin/audit/")) {
     return {
       title: "Audit Log",
-      description: "Coming in a later phase",
+      description: "Platform administration and company access changes",
     };
   }
   return {
