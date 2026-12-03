@@ -156,6 +156,7 @@ describe("platform admin application contract", () => {
     expect(requireSource).not.toContain("revalidateTag");
     expect(requireSource).not.toContain("revalidatePath");
     expect(requireSource).toContain("await createClient()");
+    expect(requireSource).toContain("unstable_rethrow(error)");
     expect(requireSource).toContain("CLIENT_CONSTRUCTION_FAILED");
     expect(requireSource).toContain("auth.getUser()");
     expect(requireSource).toContain('.from("platform_admins")');

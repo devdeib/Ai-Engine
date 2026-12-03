@@ -137,6 +137,16 @@ describe("requirePlatformAdmin", () => {
     expect(admin.from).not.toHaveBeenCalled();
   });
 
+  it("rethrows a Next.js dynamic rendering signal from createClient", async () => {
+    const dynamic = new Error("Dynamic server usage: cookies");
+    (dynamic as Error & { digest: string }).digest = "DYNAMIC_SERVER_USAGE";
+    vi.mocked(createClient).mockRejectedValue(dynamic);
+    const admin = mockPlatformAdminRead({ data: null, error: null });
+
+    await expect(requirePlatformAdmin()).rejects.toBe(dynamic);
+    expect(admin.from).not.toHaveBeenCalled();
+  });
+
   it("treats a rejected createClient() as an operational error", async () => {
     vi.mocked(createClient).mockRejectedValue(
       new Error("cookies() was called outside a request scope")

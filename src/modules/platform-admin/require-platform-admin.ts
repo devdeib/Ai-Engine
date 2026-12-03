@@ -10,6 +10,7 @@
  */
 import "server-only";
 import { cache } from "react";
+import { unstable_rethrow } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import {
@@ -89,7 +90,9 @@ async function loadPlatformAdmin(): Promise<PlatformAdminIdentity> {
   let supabase: Awaited<ReturnType<typeof createClient>>;
   try {
     supabase = await createClient();
-  } catch {
+  } catch (error) {
+    // cookies() during static generation is a framework signal, not an outage.
+    unstable_rethrow(error);
     logger.error("Platform admin session lookup failed", {
       code: "CLIENT_CONSTRUCTION_FAILED",
     });
@@ -102,7 +105,8 @@ async function loadPlatformAdmin(): Promise<PlatformAdminIdentity> {
   };
   try {
     session = await supabase.auth.getUser();
-  } catch {
+  } catch (error) {
+    unstable_rethrow(error);
     logger.error("Platform admin session lookup failed", {
       code: "SESSION_LOOKUP_FAILED",
     });
@@ -131,7 +135,8 @@ async function loadPlatformAdmin(): Promise<PlatformAdminIdentity> {
       .maybeSingle();
     row = result.data as { user_id: string } | null;
     lookupError = result.error;
-  } catch {
+  } catch (error) {
+    unstable_rethrow(error);
     logger.error("Platform admin lookup failed", {
       userId: user.id,
       code: "LOOKUP_FAILED",
