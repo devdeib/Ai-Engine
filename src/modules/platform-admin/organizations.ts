@@ -115,7 +115,7 @@ interface DirectoryClient {
   from: (table: string) => DirectoryQuery;
   rpc: (
     fn: string,
-    args: { p_user_ids: string[] }
+    args: { p_user_ids?: string[]; p_organization_ids?: string[] }
   ) => Promise<QueryResult<unknown>>;
 }
 
@@ -200,10 +200,9 @@ async function loadDirectory(
       .from("organization_entitlements")
       .select("organization_id, status, access_source")
       .in("organization_id", organizationIds),
-    admin
-      .from("organization_members")
-      .select("organization_id, member_count:user_id.count()")
-      .in("organization_id", organizationIds),
+    admin.rpc("lookup_organization_member_counts", {
+      p_organization_ids: organizationIds,
+    }),
     admin
       .from("organization_members")
       .select("organization_id, user_id, created_at")

@@ -31,9 +31,10 @@ type QueryResult = {
 function adminClient(options: {
   queues: Record<string, QueryResult[]>;
   rpc?: QueryResult;
+  counts?: QueryResult;
 }) {
   const calls: { table: string; method: string; args: unknown[] }[] = [];
-  const rpcCalls: unknown[] = [];
+  const rpcCalls: { fn: string; args: unknown }[] = [];
   const from = (table: string) => {
     const result = options.queues[table]?.shift() ?? {
       data: [],
@@ -77,8 +78,11 @@ function adminClient(options: {
     rpcCalls,
     client: {
       from,
-      rpc: async (_fn: string, args: unknown) => {
-        rpcCalls.push(args);
+      rpc: async (fn: string, args: unknown) => {
+        rpcCalls.push({ fn, args });
+        if (fn === "lookup_organization_member_counts") {
+          return options.counts ?? { data: [], error: null };
+        }
         return (
           options.rpc ?? {
             data: [],
@@ -182,13 +186,6 @@ describe("listPlatformOrganizations", () => {
         organization_members: [
           {
             data: [
-              { organization_id: ORG_NEW, member_count: 4 },
-              { organization_id: ORG_OLD, member_count: 1 },
-            ],
-            error: null,
-          },
-          {
-            data: [
               {
                 organization_id: ORG_NEW,
                 user_id: OWNER_LATE,
@@ -214,6 +211,13 @@ describe("listPlatformOrganizations", () => {
             error: null,
           },
         ],
+      },
+      counts: {
+        data: [
+          { organization_id: ORG_NEW, member_count: 4 },
+          { organization_id: ORG_OLD, member_count: 1 },
+        ],
+        error: null,
       },
       rpc: {
         data: [
@@ -287,8 +291,18 @@ describe("listPlatformOrganizations", () => {
     expect(serialized).not.toContain("secret-hash");
     expect(serialized).not.toContain("raw_user_meta_data");
     expect(harness.rpcCalls).toEqual([
-      { p_user_ids: [OWNER_LATE, OWNER_EARLY, OWNER_SHARED] },
+      {
+        fn: "lookup_organization_member_counts",
+        args: { p_organization_ids: [ORG_NEW, ORG_OLD] },
+      },
+      {
+        fn: "lookup_auth_user_emails",
+        args: { p_user_ids: [OWNER_LATE, OWNER_EARLY, OWNER_SHARED] },
+      },
     ]);
+    expect(harness.calls.some((call) =>
+      call.args.some((arg) => typeof arg === "string" && arg.includes(".count()"))
+    )).toBe(false);
     expect(harness.calls).toContainEqual({
       table: "organizations",
       method: "is",
@@ -328,7 +342,6 @@ describe("listPlatformOrganizations", () => {
         ],
         organization_entitlements: [{ data: [], error: null }],
         organization_members: [
-          { data: [{ organization_id: ORG_NEW, member_count: 2 }], error: null },
           {
             data: [
               {
@@ -354,6 +367,10 @@ describe("listPlatformOrganizations", () => {
             error: null,
           },
         ],
+      },
+      counts: {
+        data: [{ organization_id: ORG_NEW, member_count: 2 }],
+        error: null,
       },
       rpc: {
         data: [
@@ -496,19 +513,23 @@ describe("listPlatformOrganizations", () => {
             error: null,
           },
         ],
-        organization_members: [
-          { data: [], error: null },
-          { data: [], error: null },
-        ],
+        organization_members: [{ data: [], error: null }],
       },
+      counts: { data: [], error: null },
     });
     createAdminClient.mockReturnValue(harness.client);
 
     const directory = await listPlatformOrganizations();
     expect(directory.organizations[0]?.deleted).toBe(true);
+    expect(directory.organizations[0]?.memberCount).toBe(0);
     expect(directory.organizations[0]?.suspended).toBe(false);
     expect(directory.organizations[0]?.entitlementStatus).toBe("active");
-    expect(harness.rpcCalls).toEqual([]);
+    expect(harness.rpcCalls).toEqual([
+      {
+        fn: "lookup_organization_member_counts",
+        args: { p_organization_ids: [ORG_NEW] },
+      },
+    ]);
   });
 });
 
@@ -531,6 +552,7 @@ describe("platform admin organization boundaries", () => {
     );
 
     expect(queries).not.toContain("lookup_auth_user_emails");
+    expect(queries).not.toContain("lookup_organization_member_counts");
     expect(queries).not.toContain("createAdminClient");
     expect(queries).not.toContain("requirePlatformAdmin");
     expect(directory).toContain('import "server-only"');
@@ -543,6 +565,23 @@ describe("platform admin organization boundaries", () => {
     expect(directory).not.toContain("getOrgContext");
     expect(directory).not.toContain("listUsers");
     expect(directory).not.toContain("auth.admin");
+    expect(directory).not.toContain("user_id.count()");
+    expect(directory).toContain("lookup_organization_member_counts");
+    const countMigration = readFileSync(
+      resolve(
+        process.cwd(),
+        "supabase/migrations/20261203130000_lookup_organization_member_counts.sql"
+      ),
+      "utf8"
+    );
+    expect(countMigration).toContain("SECURITY INVOKER");
+    expect(countMigration).not.toContain("SECURITY DEFINER");
+    expect(countMigration).toContain(
+      "GRANT EXECUTE ON FUNCTION public.lookup_organization_member_counts(UUID[]) TO service_role"
+    );
+    expect(countMigration).toContain(
+      "REVOKE ALL ON FUNCTION public.lookup_organization_member_counts(UUID[]) FROM authenticated"
+    );
     expect(migration).toContain("SECURITY DEFINER");
     expect(migration).toContain("SET search_path = pg_catalog, pg_temp");
     expect(migration).toContain("GRANT EXECUTE ON FUNCTION public.lookup_auth_user_emails(UUID[]) TO service_role");

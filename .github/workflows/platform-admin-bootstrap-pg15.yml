@@ -80,3 +80,36 @@ jobs:
           PGPASSWORD: postgres
           PGDATABASE: zeus_owner_email_test
         run: bash supabase/tests/lookup_auth_user_emails/run.sh
+
+  member-counts:
+    name: Execute organization member counts on PostgreSQL 15
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: zeus_member_count_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install PostgreSQL client
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+
+      - name: Apply migration and run SQL integration tests
+        env:
+          PGHOST: localhost
+          PGPORT: "5432"
+          PGUSER: postgres
+          PGPASSWORD: postgres
+          PGDATABASE: zeus_member_count_test
+        run: bash supabase/tests/lookup_organization_member_counts/run.sh
