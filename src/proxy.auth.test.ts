@@ -93,6 +93,55 @@ describe("dashboard session gate", () => {
     );
   });
 
+  it("blocks an unverified session from /admin", async () => {
+    clientWithUser({ id: "user-1", email_confirmed_at: null });
+    const response = await proxy(
+      new NextRequest("https://ai-engine-ecru.vercel.app/admin")
+    );
+    expect(response.status).toBe(307);
+    expect(response.headers.get("location")).toBe(
+      "https://ai-engine-ecru.vercel.app/auth/check-email"
+    );
+  });
+
+  it("blocks an unverified session from later admin sections", async () => {
+    clientWithUser({ id: "user-1", email_confirmed_at: null });
+    for (const path of ["/admin/organizations", "/admin/audit"]) {
+      const response = await proxy(
+        new NextRequest(`https://ai-engine-ecru.vercel.app${path}`)
+      );
+      expect(response.status).toBe(307);
+      expect(response.headers.get("location")).toBe(
+        "https://ai-engine-ecru.vercel.app/auth/check-email"
+      );
+    }
+  });
+
+  it("sends an anonymous visitor from later admin sections to login", async () => {
+    clientWithUser(null);
+    const response = await proxy(
+      new NextRequest("https://ai-engine-ecru.vercel.app/admin/organizations")
+    );
+    expect(response.status).toBe(307);
+    expect(response.headers.get("location")).toContain("/login");
+    expect(response.headers.get("location")).toContain(
+      "redirect=%2Fadmin%2Forganizations"
+    );
+  });
+
+  it("allows a confirmed session to reach the admin shell routes", async () => {
+    clientWithUser({
+      id: "user-1",
+      email_confirmed_at: "2026-12-01T10:00:00.000Z",
+    });
+    for (const path of ["/admin", "/admin/organizations", "/admin/audit"]) {
+      const response = await proxy(
+        new NextRequest(`https://ai-engine-ecru.vercel.app${path}`)
+      );
+      expect(response.headers.get("location")).toBeNull();
+    }
+  });
+
   it("allows a confirmed session to reach /admin/bootstrap", async () => {
     clientWithUser({
       id: "user-1",

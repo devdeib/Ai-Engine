@@ -53,6 +53,17 @@ export class ConflictError extends AppError {
   }
 }
 
+/**
+ * Infrastructure failure. This is not an authentication or authorization result.
+ * The message must stay generic so database details never reach the client.
+ */
+export class OperationalError extends AppError {
+  constructor(message = "The service is temporarily unavailable. Try again later.") {
+    super("OPERATIONAL_ERROR", message, 500);
+    this.name = "OperationalError";
+  }
+}
+
 export class TenantAccessError extends AppError {
   constructor() {
     super(
