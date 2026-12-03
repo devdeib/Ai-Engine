@@ -197,7 +197,7 @@ CREATE POLICY "profiles: owner can update"
   WITH CHECK (id = auth.uid());
 
 -- Pre-migration tenant policies. Each block is the last CREATE POLICY in
--- migration history before 20261203140000_organization_entitlement_rls.sql.
+-- migration history before 20261203131726_organization_entitlement_rls.sql.
 -- The entitlement migration must replace these, not leave them beside a
 -- second permissive policy.
 
