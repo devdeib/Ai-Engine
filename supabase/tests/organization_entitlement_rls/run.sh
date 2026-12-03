@@ -12,7 +12,7 @@ PGPORT="${PGPORT:-5432}"
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
 TEST_DIR="${ROOT}/supabase/tests/organization_entitlement_rls"
-MIGRATION="${ROOT}/supabase/migrations/20261203140000_organization_entitlement_rls.sql"
+MIGRATION="${ROOT}/supabase/migrations/20261203131726_organization_entitlement_rls.sql"
 
 PSQL=(psql
   -h "$PGHOST"
