@@ -1302,6 +1302,14 @@ export interface Database {
         };
         Returns: Record<string, unknown>;
       };
+      lookup_auth_user_emails: {
+        Args: { p_user_ids: string[] };
+        Returns: {
+          user_id: string;
+          email: string | null;
+          email_confirmed_at: string | null;
+        }[];
+      };
       bootstrap_first_platform_admin: {
         Args: { p_user_id: string };
         Returns: {

@@ -13,7 +13,7 @@ export function getAdminPageMeta(pathname: string): AdminPageMeta {
   if (pathname === "/admin/organizations" || pathname.startsWith("/admin/organizations/")) {
     return {
       title: "Organizations",
-      description: "Coming in a later phase",
+      description: "Companies using ZEUS",
     };
   }
   if (pathname === "/admin/audit" || pathname.startsWith("/admin/audit/")) {

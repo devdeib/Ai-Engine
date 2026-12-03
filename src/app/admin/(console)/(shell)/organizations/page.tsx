@@ -1,20 +1,23 @@
 import type { Metadata } from "next";
-import { Building2 } from "lucide-react";
-import { ComingSoon } from "@/components/shared/coming-soon";
+import { OrganizationsDirectory } from "@/components/admin/organizations-directory";
 import { guardPlatformAdminPage } from "@/modules/platform-admin/guard-platform-admin-page";
+import { listPlatformOrganizations } from "@/modules/platform-admin/organizations";
 
 export const metadata: Metadata = {
   title: "Organizations",
 };
 
-export default async function AdminOrganizationsPage() {
+export default async function AdminOrganizationsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ page?: string; pageSize?: string }>;
+}) {
   await guardPlatformAdminPage("/admin/organizations");
+  const params = await searchParams;
+  const directory = await listPlatformOrganizations({
+    page: params.page,
+    pageSize: params.pageSize,
+  });
 
-  return (
-    <ComingSoon
-      title="Organizations"
-      description="Coming in a later phase. Organization management is not available yet, and this page does not list companies."
-      icon={Building2}
-    />
-  );
+  return <OrganizationsDirectory directory={directory} />;
 }
