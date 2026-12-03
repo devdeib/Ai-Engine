@@ -129,7 +129,12 @@ function OrganizationRow({
   return (
     <tr className="border-b border-border last:border-b-0">
       <td className="px-4 py-3 align-top">
-        <p className="font-medium text-foreground">{organization.name}</p>
+        <Link
+          href={`/admin/organizations/${organization.id}`}
+          className="font-medium text-foreground hover:text-zeus-blue"
+        >
+          {organization.name}
+        </Link>
         {organization.deleted ? (
           <p className="mt-1 text-xs font-medium text-destructive">Deleted</p>
         ) : null}
