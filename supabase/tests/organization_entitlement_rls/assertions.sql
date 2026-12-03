@@ -64,7 +64,10 @@ DECLARE
   lead_none UUID := 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb9';
   org_active UUID := '11111111-1111-4111-8111-111111111111';
   org_suspended UUID := '33333333-3333-4333-8333-333333333333';
+  org_deleted UUID := '77777777-7777-4777-8777-777777777777';
   missing_policies TEXT;
+  unexpected_policies TEXT;
+  v_rows INTEGER;
 BEGIN
   IF pg_temp.visible_lead(owner_active, lead_active) <> 1 THEN
     RAISE EXCEPTION 'active member was denied';
@@ -189,6 +192,109 @@ BEGIN
     WHEN insufficient_privilege THEN
       RAISE EXCEPTION 'owner channel-account insert was denied';
   END;
+
+  UPDATE public.leads
+  SET organization_id = org_active
+  WHERE id = lead_active;
+  GET DIAGNOSTICS v_rows = ROW_COUNT;
+  IF v_rows <> 1 THEN
+    RAISE EXCEPTION 'active owner update of the same organization was denied';
+  END IF;
+
+  BEGIN
+    UPDATE public.leads
+    SET organization_id = org_suspended
+    WHERE id = lead_active;
+    RAISE EXCEPTION 'update into a suspended organization was allowed';
+  EXCEPTION
+    WHEN insufficient_privilege THEN
+      NULL;
+  END;
+
+  IF (
+    SELECT organization_id FROM public.leads WHERE id = lead_active
+  ) IS DISTINCT FROM org_active THEN
+    RAISE EXCEPTION 'rejected update changed the lead organization';
+  END IF;
+  EXECUTE 'RESET ROLE';
+
+  PERFORM set_config(
+    'request.jwt.claims',
+    json_build_object('sub', member_suspended)::text,
+    true
+  );
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  UPDATE public.leads
+  SET organization_id = org_suspended
+  WHERE id = lead_suspended;
+  GET DIAGNOSTICS v_rows = ROW_COUNT;
+  IF v_rows <> 0 THEN
+    RAISE EXCEPTION 'suspended member updated the old lead row';
+  END IF;
+  DELETE FROM public.leads WHERE id = lead_suspended;
+  GET DIAGNOSTICS v_rows = ROW_COUNT;
+  IF v_rows <> 0 THEN
+    RAISE EXCEPTION 'suspended member deleted a lead';
+  END IF;
+  IF (
+    SELECT count(*) FROM public.organizations WHERE id = org_suspended
+  ) <> 0 THEN
+    RAISE EXCEPTION 'suspended member selected the organization';
+  END IF;
+  EXECUTE 'RESET ROLE';
+
+  PERFORM set_config(
+    'request.jwt.claims',
+    json_build_object('sub', member_deleted)::text,
+    true
+  );
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  IF (
+    SELECT count(*) FROM public.organizations WHERE id = org_deleted
+  ) <> 0 THEN
+    RAISE EXCEPTION 'soft-deleted organization remained visible';
+  END IF;
+  UPDATE public.organizations
+  SET deleted_at = NULL
+  WHERE id = org_deleted;
+  GET DIAGNOSTICS v_rows = ROW_COUNT;
+  IF v_rows <> 0 THEN
+    RAISE EXCEPTION 'soft-deleted organization was updated';
+  END IF;
+  EXECUTE 'RESET ROLE';
+
+  PERFORM set_config(
+    'request.jwt.claims',
+    json_build_object('sub', agent_pilot)::text,
+    true
+  );
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  DELETE FROM public.leads WHERE id = lead_pilot;
+  GET DIAGNOSTICS v_rows = ROW_COUNT;
+  IF v_rows <> 0 THEN
+    RAISE EXCEPTION 'agent delete bypassed the owner/admin restriction';
+  END IF;
+  EXECUTE 'RESET ROLE';
+
+  PERFORM set_config(
+    'request.jwt.claims',
+    json_build_object('sub', owner_active)::text,
+    true
+  );
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  DELETE FROM public.leads WHERE id = lead_active;
+  GET DIAGNOSTICS v_rows = ROW_COUNT;
+  IF v_rows <> 1 THEN
+    RAISE EXCEPTION 'active owner delete was denied';
+  END IF;
+  EXECUTE 'RESET ROLE';
+
+  PERFORM set_config(
+    'request.jwt.claims',
+    json_build_object('sub', owner_active)::text,
+    true
+  );
+  EXECUTE 'SET LOCAL ROLE authenticated';
   IF public.organization_entitlement_allows_access(org_active) IS NOT TRUE THEN
     RAISE EXCEPTION 'member helper did not allow the active organization';
   END IF;
@@ -228,58 +334,65 @@ BEGIN
       EXECUTE 'RESET ROLE';
   END;
 
+  CREATE TEMP TABLE expected_policy (
+    table_name TEXT NOT NULL,
+    policy_name TEXT NOT NULL,
+    command "char" NOT NULL,
+    PRIMARY KEY (table_name, policy_name)
+  ) ON COMMIT DROP;
+
+  INSERT INTO expected_policy (table_name, policy_name, command) VALUES
+    ('organizations', 'organizations: members can select', 'r'),
+    ('organizations', 'organizations: owners and admins can update', 'w'),
+    ('organization_members', 'organization_members: members can select own org', 'r'),
+    ('organization_members', 'organization_members: owners and admins can insert', 'a'),
+    ('organization_members', 'organization_members: owners and admins can update', 'w'),
+    ('organization_members', 'organization_members: owners and admins can delete', 'd'),
+    ('leads', 'leads: members can select', 'r'),
+    ('leads', 'leads: members can insert', 'a'),
+    ('leads', 'leads: members can update', 'w'),
+    ('leads', 'leads: owners and admins can delete', 'd'),
+    ('lead_activities', 'lead_activities: members can select', 'r'),
+    ('lead_activities', 'lead_activities: members can insert', 'a'),
+    ('conversations', 'conversations: members can select', 'r'),
+    ('conversations', 'conversations: members can insert', 'a'),
+    ('conversations', 'conversations: members can update', 'w'),
+    ('messages', 'messages: members can select', 'r'),
+    ('messages', 'messages: members can insert', 'a'),
+    ('lead_follow_ups', 'lead_follow_ups: members can select', 'r'),
+    ('lead_follow_ups', 'lead_follow_ups: members can insert', 'a'),
+    ('lead_follow_ups', 'lead_follow_ups: members can update', 'w'),
+    ('appointments', 'appointments: members can select', 'r'),
+    ('appointments', 'appointments: members can insert', 'a'),
+    ('appointments', 'appointments: members can update', 'w'),
+    ('ai_execution_jobs', 'ai_execution_jobs: members can select', 'r'),
+    ('ai_execution_jobs', 'ai_execution_jobs: members can insert', 'a'),
+    ('ai_execution_jobs', 'ai_execution_jobs: members can update', 'w'),
+    ('ai_tool_actions', 'ai_tool_actions: members can select', 'r'),
+    ('ai_tool_actions', 'ai_tool_actions: members can insert', 'a'),
+    ('ai_tool_actions', 'ai_tool_actions: members can update', 'w'),
+    ('ai_sales_analyses', 'ai_sales_analyses: members can select', 'r'),
+    ('ai_sales_analyses', 'ai_sales_analyses: members can insert', 'a'),
+    ('ai_sales_analyses', 'ai_sales_analyses: members can update', 'w'),
+    ('ai_sales_recommendations', 'ai_sales_recommendations: members can select', 'r'),
+    ('ai_sales_recommendations', 'ai_sales_recommendations: members can insert', 'a'),
+    ('ai_sales_recommendations', 'ai_sales_recommendations: members can update', 'w'),
+    ('channel_accounts', 'channel_accounts: members can select', 'r'),
+    ('channel_accounts', 'channel_accounts: owners and admins can insert', 'a'),
+    ('channel_accounts', 'channel_accounts: owners and admins can update', 'w'),
+    ('channel_identities', 'channel_identities: members can select', 'r'),
+    ('channel_identities', 'channel_identities: members can update', 'w'),
+    ('channel_message_refs', 'channel_message_refs: members can select', 'r'),
+    ('channel_delivery_jobs', 'channel_delivery_jobs: members can select', 'r'),
+    ('channel_delivery_jobs', 'channel_delivery_jobs: members can insert', 'a'),
+    ('channel_delivery_jobs', 'channel_delivery_jobs: members can update', 'w'),
+    ('organization_sales_profiles', 'organization_sales_profiles: members can select', 'r'),
+    ('organization_sales_profiles', 'organization_sales_profiles: owners and admins can insert', 'a'),
+    ('organization_sales_profiles', 'organization_sales_profiles: owners and admins can update', 'w');
+
   SELECT string_agg(expected.policy_name, ', ' ORDER BY expected.policy_name)
   INTO missing_policies
-  FROM (
-    VALUES
-      ('organizations', 'organizations: members can select'),
-      ('organizations', 'organizations: owners and admins can update'),
-      ('organization_members', 'organization_members: members can select own org'),
-      ('organization_members', 'organization_members: owners and admins can insert'),
-      ('organization_members', 'organization_members: owners and admins can update'),
-      ('organization_members', 'organization_members: owners and admins can delete'),
-      ('leads', 'leads: members can select'),
-      ('leads', 'leads: members can insert'),
-      ('leads', 'leads: members can update'),
-      ('leads', 'leads: owners and admins can delete'),
-      ('lead_activities', 'lead_activities: members can select'),
-      ('lead_activities', 'lead_activities: members can insert'),
-      ('conversations', 'conversations: members can select'),
-      ('conversations', 'conversations: members can insert'),
-      ('conversations', 'conversations: members can update'),
-      ('messages', 'messages: members can select'),
-      ('messages', 'messages: members can insert'),
-      ('lead_follow_ups', 'lead_follow_ups: members can select'),
-      ('lead_follow_ups', 'lead_follow_ups: members can insert'),
-      ('lead_follow_ups', 'lead_follow_ups: members can update'),
-      ('appointments', 'appointments: members can select'),
-      ('appointments', 'appointments: members can insert'),
-      ('appointments', 'appointments: members can update'),
-      ('ai_execution_jobs', 'ai_execution_jobs: members can select'),
-      ('ai_execution_jobs', 'ai_execution_jobs: members can insert'),
-      ('ai_execution_jobs', 'ai_execution_jobs: members can update'),
-      ('ai_tool_actions', 'ai_tool_actions: members can select'),
-      ('ai_tool_actions', 'ai_tool_actions: members can insert'),
-      ('ai_tool_actions', 'ai_tool_actions: members can update'),
-      ('ai_sales_analyses', 'ai_sales_analyses: members can select'),
-      ('ai_sales_analyses', 'ai_sales_analyses: members can insert'),
-      ('ai_sales_analyses', 'ai_sales_analyses: members can update'),
-      ('ai_sales_recommendations', 'ai_sales_recommendations: members can select'),
-      ('ai_sales_recommendations', 'ai_sales_recommendations: members can insert'),
-      ('ai_sales_recommendations', 'ai_sales_recommendations: members can update'),
-      ('channel_accounts', 'channel_accounts: members can select'),
-      ('channel_accounts', 'channel_accounts: owners and admins can insert'),
-      ('channel_accounts', 'channel_accounts: owners and admins can update'),
-      ('channel_identities', 'channel_identities: members can select'),
-      ('channel_identities', 'channel_identities: members can update'),
-      ('channel_message_refs', 'channel_message_refs: members can select'),
-      ('channel_delivery_jobs', 'channel_delivery_jobs: members can select'),
-      ('channel_delivery_jobs', 'channel_delivery_jobs: members can insert'),
-      ('channel_delivery_jobs', 'channel_delivery_jobs: members can update'),
-      ('organization_sales_profiles', 'organization_sales_profiles: members can select'),
-      ('organization_sales_profiles', 'organization_sales_profiles: owners and admins can insert'),
-      ('organization_sales_profiles', 'organization_sales_profiles: owners and admins can update')
-  ) AS expected(table_name, policy_name)
+  FROM expected_policy AS expected
   WHERE NOT EXISTS (
     SELECT 1
     FROM pg_policy AS policy
@@ -288,31 +401,153 @@ BEGIN
     WHERE namespace.nspname = 'public'
       AND relation.relname = expected.table_name
       AND policy.polname = expected.policy_name
+      AND policy.polcmd = expected.command
+      AND policy.polpermissive
       AND (
-        pg_get_expr(policy.polqual, policy.polrelid)
-          LIKE '%organization_entitlement_allows_access%'
-        OR pg_get_expr(policy.polwithcheck, policy.polrelid)
-          LIKE '%organization_entitlement_allows_access%'
-      )
+        SELECT count(*)
+        FROM pg_policy AS duplicate
+        WHERE duplicate.polrelid = policy.polrelid
+          AND duplicate.polname = policy.polname
+      ) = 1
       AND (
-        pg_get_expr(policy.polqual, policy.polrelid) LIKE '%auth_user_role_in_org%'
-        OR pg_get_expr(policy.polwithcheck, policy.polrelid) LIKE '%auth_user_role_in_org%'
+        (
+          expected.command = 'a'
+          AND policy.polqual IS NULL
+          AND pg_get_expr(policy.polwithcheck, policy.polrelid)
+            LIKE '%organization_entitlement_allows_access%'
+          AND pg_get_expr(policy.polwithcheck, policy.polrelid)
+            LIKE '%auth_user_role_in_org%'
+        )
+        OR (
+          expected.command IN ('r', 'd')
+          AND policy.polwithcheck IS NULL
+          AND pg_get_expr(policy.polqual, policy.polrelid)
+            LIKE '%organization_entitlement_allows_access%'
+          AND pg_get_expr(policy.polqual, policy.polrelid)
+            LIKE '%auth_user_role_in_org%'
+        )
+        OR (
+          expected.command = 'w'
+          AND pg_get_expr(policy.polqual, policy.polrelid)
+            LIKE '%organization_entitlement_allows_access%'
+          AND pg_get_expr(policy.polqual, policy.polrelid)
+            LIKE '%auth_user_role_in_org%'
+          AND (
+            (
+              relation.relname = 'organization_members'
+              AND policy.polwithcheck IS NULL
+            )
+            OR (
+              relation.relname <> 'organization_members'
+              AND pg_get_expr(policy.polwithcheck, policy.polrelid)
+                LIKE '%organization_entitlement_allows_access%'
+              AND pg_get_expr(policy.polwithcheck, policy.polrelid)
+                LIKE '%auth_user_role_in_org%'
+            )
+          )
+        )
       )
   );
 
   IF missing_policies IS NOT NULL THEN
-    RAISE EXCEPTION 'policies missing entitlement enforcement: %', missing_policies;
+    RAISE EXCEPTION 'policies were not replaced with membership and entitlement checks: %', missing_policies;
+  END IF;
+
+  SELECT string_agg(relation.relname || '.' || policy.polname, ', ' ORDER BY relation.relname, policy.polname)
+  INTO unexpected_policies
+  FROM pg_policy AS policy
+  JOIN pg_class AS relation ON relation.oid = policy.polrelid
+  JOIN pg_namespace AS namespace ON namespace.oid = relation.relnamespace
+  WHERE namespace.nspname = 'public'
+    AND relation.relname IN (SELECT DISTINCT table_name FROM expected_policy)
+    AND NOT EXISTS (
+      SELECT 1
+      FROM expected_policy AS expected
+      WHERE expected.table_name = relation.relname
+        AND expected.policy_name = policy.polname
+    );
+
+  IF unexpected_policies IS NOT NULL THEN
+    RAISE EXCEPTION 'unexpected permissive policies remain: %', unexpected_policies;
+  END IF;
+
+  IF (
+    SELECT count(*)
+    FROM pg_policy AS policy
+    JOIN pg_class AS relation ON relation.oid = policy.polrelid
+    JOIN pg_namespace AS namespace ON namespace.oid = relation.relnamespace
+    WHERE namespace.nspname = 'public'
+      AND relation.relname IN (SELECT DISTINCT table_name FROM expected_policy)
+  ) <> (SELECT count(*) FROM expected_policy) THEN
+    RAISE EXCEPTION 'tenant policy count does not match the replaced set';
   END IF;
 
   IF EXISTS (
     SELECT 1
     FROM pg_policy AS policy
     JOIN pg_class AS relation ON relation.oid = policy.polrelid
-    WHERE relation.relname = 'profiles'
-      AND pg_get_expr(policy.polqual, policy.polrelid)
-        LIKE '%organization_entitlement_allows_access%'
+    WHERE relation.relname = 'organization_members'
+      AND policy.polname = 'organization_members: owners and admins can update'
+      AND policy.polwithcheck IS NOT NULL
   ) THEN
-    RAISE EXCEPTION 'profile policy was changed';
+    RAISE EXCEPTION 'organization member update gained a separate check expression';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1
+    FROM pg_policy AS policy
+    JOIN pg_class AS relation ON relation.oid = policy.polrelid
+    JOIN expected_policy AS expected
+      ON expected.table_name = relation.relname
+     AND expected.policy_name = policy.polname
+    WHERE expected.command = 'w'
+      AND relation.relname <> 'organization_members'
+      AND policy.polwithcheck IS NULL
+  ) THEN
+    RAISE EXCEPTION 'an update policy does not check the new row';
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1
+    FROM pg_policy AS policy
+    JOIN pg_class AS relation ON relation.oid = policy.polrelid
+    WHERE relation.relname = 'organizations'
+      AND policy.polname = 'organizations: members can select'
+      AND pg_get_expr(policy.polqual, policy.polrelid) LIKE '%deleted_at IS NULL%'
+  ) THEN
+    RAISE EXCEPTION 'organization select no longer enforces soft delete';
+  END IF;
+
+  IF EXISTS (
+    SELECT 1
+    FROM pg_policy
+    WHERE polname IN (
+      'channel_accounts: members can insert',
+      'channel_accounts: members can update'
+    )
+  ) THEN
+    RAISE EXCEPTION 'older member channel-account write policies remain';
+  END IF;
+
+  IF (
+    SELECT count(*)
+    FROM pg_policy AS policy
+    JOIN pg_class AS relation ON relation.oid = policy.polrelid
+    WHERE relation.relname = 'profiles'
+  ) <> 2
+  OR EXISTS (
+    SELECT 1
+    FROM pg_policy AS policy
+    JOIN pg_class AS relation ON relation.oid = policy.polrelid
+    WHERE relation.relname = 'profiles'
+      AND (
+        COALESCE(pg_get_expr(policy.polqual, policy.polrelid), '')
+          LIKE '%organization_entitlement_allows_access%'
+        OR COALESCE(pg_get_expr(policy.polwithcheck, policy.polrelid), '')
+          LIKE '%organization_entitlement_allows_access%'
+      )
+  ) THEN
+    RAISE EXCEPTION 'profile policies were changed';
   END IF;
 
   IF EXISTS (

@@ -183,10 +183,350 @@ ALTER TABLE public.channel_message_refs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.channel_delivery_jobs ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.organization_sales_profiles ENABLE ROW LEVEL SECURITY;
 
+-- Profiles are not tenant-entitlement tables. Last definition:
+-- 20260819000001_foundation.sql
 CREATE POLICY "profiles: owner can select"
   ON public.profiles
   FOR SELECT
   USING (id = auth.uid());
+
+CREATE POLICY "profiles: owner can update"
+  ON public.profiles
+  FOR UPDATE
+  USING (id = auth.uid())
+  WITH CHECK (id = auth.uid());
+
+-- Pre-migration tenant policies. Each block is the last CREATE POLICY in
+-- migration history before 20261203140000_organization_entitlement_rls.sql.
+-- The entitlement migration must replace these, not leave them beside a
+-- second permissive policy.
+
+-- 20260819000002_fix_organization_members_rls.sql
+CREATE POLICY "organizations: members can select"
+  ON public.organizations
+  FOR SELECT
+  USING (
+    public.auth_user_role_in_org(id) IS NOT NULL
+    AND deleted_at IS NULL
+  );
+
+CREATE POLICY "organizations: owners and admins can update"
+  ON public.organizations
+  FOR UPDATE
+  USING (
+    public.auth_user_role_in_org(id) IN ('owner', 'admin')
+  )
+  WITH CHECK (
+    public.auth_user_role_in_org(id) IN ('owner', 'admin')
+  );
+
+CREATE POLICY "organization_members: members can select own org"
+  ON public.organization_members
+  FOR SELECT
+  USING (
+    public.auth_user_role_in_org(organization_id) IS NOT NULL
+  );
+
+CREATE POLICY "organization_members: owners and admins can insert"
+  ON public.organization_members
+  FOR INSERT
+  WITH CHECK (
+    public.auth_user_role_in_org(organization_id) IN ('owner', 'admin')
+  );
+
+CREATE POLICY "organization_members: owners and admins can update"
+  ON public.organization_members
+  FOR UPDATE
+  USING (
+    public.auth_user_role_in_org(organization_id) IN ('owner', 'admin')
+  );
+
+CREATE POLICY "organization_members: owners and admins can delete"
+  ON public.organization_members
+  FOR DELETE
+  USING (
+    public.auth_user_role_in_org(organization_id) IN ('owner', 'admin')
+  );
+
+-- 20260819000003_leads.sql
+CREATE POLICY "leads: members can select"
+  ON public.leads
+  FOR SELECT
+  USING (
+    public.auth_user_role_in_org(organization_id) IS NOT NULL
+  );
+
+CREATE POLICY "leads: members can insert"
+  ON public.leads
+  FOR INSERT
+  WITH CHECK (
+    public.auth_user_role_in_org(organization_id) IS NOT NULL
+  );
+
+CREATE POLICY "leads: members can update"
+  ON public.leads
+  FOR UPDATE
+  USING (
+    public.auth_user_role_in_org(organization_id) IS NOT NULL
+  )
+  WITH CHECK (
+    public.auth_user_role_in_org(organization_id) IS NOT NULL
+  );
+
+CREATE POLICY "leads: owners and admins can delete"
+  ON public.leads
+  FOR DELETE
+  USING (
+    public.auth_user_role_in_org(organization_id) IN ('owner', 'admin')
+  );
+
+-- 20260820000001_lead_activities.sql
+CREATE POLICY "lead_activities: members can select"
+  ON public.lead_activities
+  FOR SELECT
+  USING (
+    public.auth_user_role_in_org(organization_id) IS NOT NULL
+  );
+
+CREATE POLICY "lead_activities: members can insert"
+  ON public.lead_activities
+  FOR INSERT
+  WITH CHECK (
+    public.auth_user_role_in_org(organization_id) IS NOT NULL
+  );
+
+-- 20260820000002_conversations.sql
+CREATE POLICY "conversations: members can select"
+  ON public.conversations
+  FOR SELECT
+  USING (
+    public.auth_user_role_in_org(organization_id) IS NOT NULL
+  );
+
+CREATE POLICY "conversations: members can insert"
+  ON public.conversations
+  FOR INSERT
+  WITH CHECK (
+    public.auth_user_role_in_org(organization_id) IS NOT NULL
+  );
+
+CREATE POLICY "conversations: members can update"
+  ON public.conversations
+  FOR UPDATE
+  USING (
+    public.auth_user_role_in_org(organization_id) IS NOT NULL
+  )
+  WITH CHECK (
+    public.auth_user_role_in_org(organization_id) IS NOT NULL
+  );
+
+CREATE POLICY "messages: members can select"
+  ON public.messages
+  FOR SELECT
+  USING (
+    public.auth_user_role_in_org(organization_id) IS NOT NULL
+  );
+
+CREATE POLICY "messages: members can insert"
+  ON public.messages
+  FOR INSERT
+  WITH CHECK (
+    public.auth_user_role_in_org(organization_id) IS NOT NULL
+  );
+
+-- 20260820000003_lead_follow_ups.sql
+CREATE POLICY "lead_follow_ups: members can select"
+  ON public.lead_follow_ups
+  FOR SELECT
+  USING (
+    public.auth_user_role_in_org(organization_id) IS NOT NULL
+  );
+
+CREATE POLICY "lead_follow_ups: members can insert"
+  ON public.lead_follow_ups
+  FOR INSERT
+  WITH CHECK (
+    public.auth_user_role_in_org(organization_id) IS NOT NULL
+  );
+
+CREATE POLICY "lead_follow_ups: members can update"
+  ON public.lead_follow_ups
+  FOR UPDATE
+  USING (
+    public.auth_user_role_in_org(organization_id) IS NOT NULL
+  )
+  WITH CHECK (
+    public.auth_user_role_in_org(organization_id) IS NOT NULL
+  );
+
+-- 20260820000004_appointments.sql
+CREATE POLICY "appointments: members can select"
+  ON public.appointments
+  FOR SELECT
+  USING (
+    public.auth_user_role_in_org(organization_id) IS NOT NULL
+  );
+
+CREATE POLICY "appointments: members can insert"
+  ON public.appointments
+  FOR INSERT
+  WITH CHECK (
+    public.auth_user_role_in_org(organization_id) IS NOT NULL
+  );
+
+CREATE POLICY "appointments: members can update"
+  ON public.appointments
+  FOR UPDATE
+  USING (
+    public.auth_user_role_in_org(organization_id) IS NOT NULL
+  )
+  WITH CHECK (
+    public.auth_user_role_in_org(organization_id) IS NOT NULL
+  );
+
+-- 20260822000001_ai_execution_jobs.sql
+CREATE POLICY "ai_execution_jobs: members can select"
+  ON public.ai_execution_jobs
+  FOR SELECT
+  USING (public.auth_user_role_in_org(organization_id) IS NOT NULL);
+
+CREATE POLICY "ai_execution_jobs: members can insert"
+  ON public.ai_execution_jobs
+  FOR INSERT
+  WITH CHECK (public.auth_user_role_in_org(organization_id) IS NOT NULL);
+
+CREATE POLICY "ai_execution_jobs: members can update"
+  ON public.ai_execution_jobs
+  FOR UPDATE
+  USING (public.auth_user_role_in_org(organization_id) IS NOT NULL)
+  WITH CHECK (public.auth_user_role_in_org(organization_id) IS NOT NULL);
+
+-- 20260822000002_ai_tool_actions.sql
+CREATE POLICY "ai_tool_actions: members can select"
+  ON public.ai_tool_actions
+  FOR SELECT
+  USING (public.auth_user_role_in_org(organization_id) IS NOT NULL);
+
+CREATE POLICY "ai_tool_actions: members can insert"
+  ON public.ai_tool_actions
+  FOR INSERT
+  WITH CHECK (public.auth_user_role_in_org(organization_id) IS NOT NULL);
+
+CREATE POLICY "ai_tool_actions: members can update"
+  ON public.ai_tool_actions
+  FOR UPDATE
+  USING (public.auth_user_role_in_org(organization_id) IS NOT NULL)
+  WITH CHECK (public.auth_user_role_in_org(organization_id) IS NOT NULL);
+
+-- 20260822000003_ai_sales_analyses.sql
+CREATE POLICY "ai_sales_analyses: members can select"
+  ON public.ai_sales_analyses
+  FOR SELECT
+  USING (public.auth_user_role_in_org(organization_id) IS NOT NULL);
+
+CREATE POLICY "ai_sales_analyses: members can insert"
+  ON public.ai_sales_analyses
+  FOR INSERT
+  WITH CHECK (public.auth_user_role_in_org(organization_id) IS NOT NULL);
+
+CREATE POLICY "ai_sales_analyses: members can update"
+  ON public.ai_sales_analyses
+  FOR UPDATE
+  USING (public.auth_user_role_in_org(organization_id) IS NOT NULL)
+  WITH CHECK (public.auth_user_role_in_org(organization_id) IS NOT NULL);
+
+-- 20260822000004_ai_sales_recommendations.sql
+CREATE POLICY "ai_sales_recommendations: members can select"
+  ON public.ai_sales_recommendations
+  FOR SELECT
+  USING (public.auth_user_role_in_org(organization_id) IS NOT NULL);
+
+CREATE POLICY "ai_sales_recommendations: members can insert"
+  ON public.ai_sales_recommendations
+  FOR INSERT
+  WITH CHECK (public.auth_user_role_in_org(organization_id) IS NOT NULL);
+
+CREATE POLICY "ai_sales_recommendations: members can update"
+  ON public.ai_sales_recommendations
+  FOR UPDATE
+  USING (public.auth_user_role_in_org(organization_id) IS NOT NULL)
+  WITH CHECK (public.auth_user_role_in_org(organization_id) IS NOT NULL);
+
+-- 20260827000002_channel_substrate.sql, with INSERT/UPDATE replaced by
+-- 20260830000001_channel_account_lifecycle_rls.sql
+CREATE POLICY "channel_accounts: members can select"
+  ON public.channel_accounts
+  FOR SELECT
+  USING (public.auth_user_role_in_org(organization_id) IS NOT NULL);
+
+CREATE POLICY "channel_accounts: owners and admins can insert"
+  ON public.channel_accounts
+  FOR INSERT
+  WITH CHECK (public.auth_user_role_in_org(organization_id) IN ('owner', 'admin'));
+
+CREATE POLICY "channel_accounts: owners and admins can update"
+  ON public.channel_accounts
+  FOR UPDATE
+  USING (public.auth_user_role_in_org(organization_id) IN ('owner', 'admin'))
+  WITH CHECK (public.auth_user_role_in_org(organization_id) IN ('owner', 'admin'));
+
+-- 20260827000002_channel_substrate.sql and 20260830000002_channel_identity_attach.sql
+CREATE POLICY "channel_identities: members can select"
+  ON public.channel_identities
+  FOR SELECT
+  USING (public.auth_user_role_in_org(organization_id) IS NOT NULL);
+
+CREATE POLICY "channel_identities: members can update"
+  ON public.channel_identities
+  FOR UPDATE
+  USING (public.auth_user_role_in_org(organization_id) IS NOT NULL)
+  WITH CHECK (public.auth_user_role_in_org(organization_id) IS NOT NULL);
+
+CREATE POLICY "channel_message_refs: members can select"
+  ON public.channel_message_refs
+  FOR SELECT
+  USING (public.auth_user_role_in_org(organization_id) IS NOT NULL);
+
+CREATE POLICY "channel_delivery_jobs: members can select"
+  ON public.channel_delivery_jobs
+  FOR SELECT
+  USING (public.auth_user_role_in_org(organization_id) IS NOT NULL);
+
+CREATE POLICY "channel_delivery_jobs: members can insert"
+  ON public.channel_delivery_jobs
+  FOR INSERT
+  WITH CHECK (public.auth_user_role_in_org(organization_id) IS NOT NULL);
+
+CREATE POLICY "channel_delivery_jobs: members can update"
+  ON public.channel_delivery_jobs
+  FOR UPDATE
+  USING (public.auth_user_role_in_org(organization_id) IS NOT NULL)
+  WITH CHECK (public.auth_user_role_in_org(organization_id) IS NOT NULL);
+
+-- 20260831000001_organization_sales_profiles.sql
+CREATE POLICY "organization_sales_profiles: members can select"
+  ON public.organization_sales_profiles
+  FOR SELECT
+  USING (
+    public.auth_user_role_in_org(organization_id) IS NOT NULL
+  );
+
+CREATE POLICY "organization_sales_profiles: owners and admins can insert"
+  ON public.organization_sales_profiles
+  FOR INSERT
+  WITH CHECK (
+    public.auth_user_role_in_org(organization_id) IN ('owner', 'admin')
+  );
+
+CREATE POLICY "organization_sales_profiles: owners and admins can update"
+  ON public.organization_sales_profiles
+  FOR UPDATE
+  USING (
+    public.auth_user_role_in_org(organization_id) IN ('owner', 'admin')
+  )
+  WITH CHECK (
+    public.auth_user_role_in_org(organization_id) IN ('owner', 'admin')
+  );
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO service_role;
