@@ -1,6 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthenticationError, AuthorizationError } from "@/lib/errors";
+import type { PlatformAuditLog } from "@/modules/platform-admin/audit-log";
 
 const { redirectMock } = vi.hoisted(() => ({
   redirectMock: vi.fn((url: string) => {
@@ -8,6 +9,7 @@ const { redirectMock } = vi.hoisted(() => ({
   }),
 }));
 const requirePlatformAdmin = vi.fn();
+const listPlatformAuditEvents = vi.fn();
 
 vi.mock("next/navigation", () => ({
   redirect: (url: string) => redirectMock(url),
@@ -18,6 +20,10 @@ vi.mock("@/modules/platform-admin/require-platform-admin", () => ({
   requirePlatformAdmin: () => requirePlatformAdmin(),
 }));
 
+vi.mock("@/modules/platform-admin/audit-log", () => ({
+  listPlatformAuditEvents: (...args: unknown[]) => listPlatformAuditEvents(...args),
+}));
+
 vi.mock("@/modules/auth/actions", () => ({
   signOutAction: vi.fn(),
 }));
@@ -25,41 +31,110 @@ vi.mock("@/modules/auth/actions", () => ({
 import AdminConsoleLayout from "@/app/admin/(console)/(shell)/layout";
 import AdminAuditPage from "@/app/admin/(console)/(shell)/audit/page";
 
-describe("platform admin audit placeholder", () => {
+const USER_ID = "11111111-1111-4111-8111-111111111111";
+
+const log: PlatformAuditLog = {
+  page: 1,
+  pageSize: 20,
+  total: 2,
+  accessiblePageCount: 1,
+  filters: {
+    source: null,
+    actorType: null,
+    action: null,
+    organizationId: null,
+  },
+  events: [
+    {
+      id: "ffffffff-ffff-4fff-8fff-ffffffffffff",
+      source: "platform_admin",
+      action: "bootstrap",
+      createdAt: "2026-12-03T00:00:00.000Z",
+      actorType: "platform_admin",
+      actor: {
+        displayName: "Ada Lovelace",
+        email: "ada@example.com",
+        emailConfirmed: true,
+      },
+      target: {
+        displayName: null,
+        email: null,
+        emailConfirmed: false,
+      },
+    },
+    {
+      id: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+      source: "organization_entitlement",
+      action: "backfill_active",
+      createdAt: "2026-12-02T00:00:00.000Z",
+      actorType: "system",
+      actor: null,
+      organizationName: null,
+      platformLevel: true,
+      fromStatus: null,
+      toStatus: "active",
+      fromAccessSource: null,
+      toAccessSource: "manual_grant",
+      reason: "PR1 entitlement backfill",
+    },
+  ],
+};
+
+describe("platform admin audit log", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    requirePlatformAdmin.mockResolvedValue({
+      userId: USER_ID,
+      email: "admin@example.com",
+      displayName: "Platform Admin",
+    });
+    listPlatformAuditEvents.mockResolvedValue(log);
   });
 
-  it("tells a platform admin that the audit log is later", async () => {
-    requirePlatformAdmin.mockResolvedValue({
-      userId: "11111111-1111-4111-8111-111111111111",
-      email: "admin@example.com",
-      displayName: null,
-    });
-
-    render(await AdminConsoleLayout({ children: await AdminAuditPage() }));
+  it("renders the unified log without raw ids or metadata", async () => {
+    render(
+      await AdminConsoleLayout({
+        children: await AdminAuditPage({ searchParams: Promise.resolve({}) }),
+      })
+    );
 
     expect(screen.getByRole("heading", { name: "Audit Log" })).toBeInTheDocument();
-    expect(
-      screen.getByText(
-        "Coming in a later phase. Administrative events are not shown here yet."
-      )
-    ).toBeInTheDocument();
-    expect(screen.queryByRole("table")).not.toBeInTheDocument();
-    expect(screen.queryByText("11111111-1111-4111-8111-111111111111")).not.toBeInTheDocument();
+    expect(screen.getAllByText("Platform admin bootstrap").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Access initialized").length).toBeGreaterThan(0);
+    expect(screen.getByText("Ada Lovelace")).toBeInTheDocument();
+    expect(screen.getAllByText("Name unavailable").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Platform").length).toBeGreaterThan(0);
+    expect(screen.getByText(/PR1 entitlement backfill/)).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain(USER_ID);
+    expect(document.body.textContent).not.toContain("ffffffff-ffff-4fff-8fff-ffffffffffff");
+    expect(screen.queryByText(/metadata|secret/i)).not.toBeInTheDocument();
   });
 
-  it("sends a non-admin to bootstrap", async () => {
-    requirePlatformAdmin.mockRejectedValue(new AuthorizationError());
+  it("shows an empty log", async () => {
+    listPlatformAuditEvents.mockResolvedValue({
+      ...log,
+      events: [],
+      total: 0,
+    });
 
-    await expect(AdminAuditPage()).rejects.toThrow("REDIRECT:/admin/bootstrap");
+    render(await AdminAuditPage({ searchParams: Promise.resolve({}) }));
+    expect(screen.getByText("No audit events")).toBeInTheDocument();
+    expect(screen.queryByRole("table")).not.toBeInTheDocument();
+  });
+
+  it("does not load events for a non-admin", async () => {
+    requirePlatformAdmin.mockRejectedValue(new AuthorizationError());
+    await expect(AdminAuditPage({ searchParams: Promise.resolve({}) })).rejects.toThrow(
+      "REDIRECT:/admin/bootstrap"
+    );
+    expect(listPlatformAuditEvents).not.toHaveBeenCalled();
   });
 
   it("sends an anonymous session to login", async () => {
     requirePlatformAdmin.mockRejectedValue(new AuthenticationError());
-
-    await expect(AdminAuditPage()).rejects.toThrow(
+    await expect(AdminAuditPage({ searchParams: Promise.resolve({}) })).rejects.toThrow(
       "REDIRECT:/login?redirect=/admin/audit"
     );
+    expect(listPlatformAuditEvents).not.toHaveBeenCalled();
   });
 });
