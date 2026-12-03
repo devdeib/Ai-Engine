@@ -14,8 +14,9 @@
  */
 import "server-only";
 import { createClient } from "@/lib/supabase/server";
-import { requireOrgMembership } from "@/modules/organizations/queries";
 import { ConflictError, ValidationError } from "@/lib/errors";
+import { assertOrganizationEntitlement } from "@/modules/entitlements/enforce";
+import { requireOrgMembership } from "@/modules/organizations/queries";
 import {
   getConversation,
   listRecentConversationMessages,
@@ -122,6 +123,8 @@ export async function processConversationMessage(
   principal: AiExecutionPrincipal,
   options: ProcessConversationMessageOptions = {}
 ): Promise<AiExecutionResult> {
+  await assertOrganizationEntitlement(organizationId);
+
   const userId = principalUserId(principal);
   if (principal.kind === "operator") {
     await requireOrgMembership(organizationId, principal.userId);

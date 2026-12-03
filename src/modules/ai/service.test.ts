@@ -11,6 +11,9 @@ vi.mock("@/lib/supabase/server", () => ({
 vi.mock("@/modules/organizations/queries", () => ({
   requireOrgMembership: vi.fn(),
 }));
+vi.mock("@/modules/entitlements/enforce", () => ({
+  assertOrganizationEntitlement: vi.fn(async () => undefined),
+}));
 vi.mock("@/modules/conversations/queries", () => ({
   getConversation: vi.fn(),
   listRecentConversationMessages: vi.fn(),
@@ -64,6 +67,7 @@ import { persistAiSalesAnalysis } from "@/modules/ai/analysis/persist";
 import { persistAiSalesRecommendation } from "@/modules/ai/recommendation/persist";
 import { recommend } from "@/modules/ai/recommendation/policy";
 import { executeFromRecommendation } from "@/modules/ai/execution/execute";
+import { assertOrganizationEntitlement } from "@/modules/entitlements/enforce";
 import { processConversationMessage } from "@/modules/ai/service";
 import { enqueueOutboundDeliveryIfExternal } from "@/modules/channels/delivery/enqueue";
 import { MockAiProvider } from "@/modules/ai/providers/mock";
@@ -224,6 +228,7 @@ describe("processConversationMessage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(requireOrgMembership).mockResolvedValue({} as never);
+    vi.mocked(assertOrganizationEntitlement).mockResolvedValue(undefined);
     vi.mocked(getConversation).mockResolvedValue(conversation);
     vi.mocked(listRecentConversationMessages).mockResolvedValue([inbound]);
     vi.mocked(buildAiContext).mockResolvedValue(aiContext);
@@ -235,6 +240,18 @@ describe("processConversationMessage", () => {
       outcome: "skipped",
       reason: "recommendation_unavailable",
     });
+  });
+
+  it("does not run AI when organization access is denied", async () => {
+    vi.mocked(assertOrganizationEntitlement).mockRejectedValue(new TenantAccessError());
+
+    await expect(
+      processConversationMessage(ORG_A, CONV_1, { kind: "operator", userId: USER_1 }, {
+        provider: new MockAiProvider("Hi"),
+      })
+    ).rejects.toThrow(TenantAccessError);
+    expect(requireOrgMembership).not.toHaveBeenCalled();
+    expect(getConversation).not.toHaveBeenCalled();
   });
 
   it("rejects unauthenticated org access", async () => {

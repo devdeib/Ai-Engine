@@ -5,6 +5,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import {
   ConflictError,
   NotFoundError,
+  OperationalError,
   TenantAccessError,
   ValidationError,
 } from "@/lib/errors";
@@ -13,6 +14,10 @@ import type { AiExecutionJob } from "@/lib/db/types";
 
 vi.mock("@/lib/supabase/server", () => ({
   createClient: vi.fn(),
+}));
+
+vi.mock("@/modules/entitlements/enforce", () => ({
+  assertOrganizationEntitlement: vi.fn(async () => undefined),
 }));
 
 vi.mock("@/lib/supabase/admin", () => ({
@@ -55,6 +60,7 @@ import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { runWithSupabaseClientOverride } from "@/lib/supabase/client-override";
 import { claimAiExecutionJobs } from "@/modules/ai/jobs/claim";
+import { assertOrganizationEntitlement } from "@/modules/entitlements/enforce";
 import { processConversationMessage } from "@/modules/ai/service";
 import { createAiProvider } from "@/modules/ai/providers";
 import { recordLeadActivity } from "@/modules/leads/activities/queries";
@@ -179,6 +185,7 @@ describe("processDueAiJobs", () => {
       messageId: "22222222-0000-4000-8000-0000000000bb",
       activityId: "33333333-0000-4000-8000-0000000000cc",
     });
+    vi.mocked(assertOrganizationEntitlement).mockResolvedValue(undefined);
   });
 
   it("claims a job and invokes processConversationMessage once", async () => {
@@ -542,5 +549,57 @@ describe("processDueAiJobs", () => {
 
     await processDueAiJobs({ organizationId: ORG_A });
     expect(processConversationMessage).not.toHaveBeenCalled();
+  });
+
+  it("fails a suspended organization's queued job without executing it", async () => {
+    const { updates } = mockScopeAndUpdates();
+    vi.mocked(assertOrganizationEntitlement).mockRejectedValue(new TenantAccessError());
+    vi.mocked(claimAiExecutionJobs).mockResolvedValue([makeJob()]);
+
+    await processDueAiJobs({ organizationId: ORG_A });
+
+    expect(processConversationMessage).not.toHaveBeenCalled();
+    expect(updates[0]).toEqual(
+      expect.objectContaining({
+        status: "failed",
+        last_error_code: "TENANT_ACCESS_DENIED",
+      })
+    );
+  });
+
+  it("defers a queued job when the entitlement lookup fails", async () => {
+    const { updates } = mockScopeAndUpdates();
+    vi.mocked(assertOrganizationEntitlement).mockRejectedValue(new OperationalError());
+    vi.mocked(claimAiExecutionJobs).mockResolvedValue([
+      makeJob({ attempt_count: 1, max_attempts: 3 }),
+    ]);
+
+    await processDueAiJobs({ organizationId: ORG_A });
+
+    expect(processConversationMessage).not.toHaveBeenCalled();
+    expect(updates[0]).toEqual(
+      expect.objectContaining({
+        status: "pending",
+        last_error_code: "OPERATIONAL_ERROR",
+      })
+    );
+  });
+
+  it("stops retrying a queued job after entitlement lookup failures reach the attempt limit", async () => {
+    const { updates } = mockScopeAndUpdates();
+    vi.mocked(assertOrganizationEntitlement).mockRejectedValue(new OperationalError());
+    vi.mocked(claimAiExecutionJobs).mockResolvedValue([
+      makeJob({ attempt_count: 3, max_attempts: 3 }),
+    ]);
+
+    await processDueAiJobs({ organizationId: ORG_A });
+
+    expect(processConversationMessage).not.toHaveBeenCalled();
+    expect(updates[0]).toEqual(
+      expect.objectContaining({
+        status: "failed",
+        last_error_code: "OPERATIONAL_ERROR",
+      })
+    );
   });
 });

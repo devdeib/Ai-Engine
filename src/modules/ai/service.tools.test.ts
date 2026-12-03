@@ -11,6 +11,9 @@ vi.mock("@/lib/supabase/server", () => ({
 vi.mock("@/modules/organizations/queries", () => ({
   requireOrgMembership: vi.fn(),
 }));
+vi.mock("@/modules/entitlements/enforce", () => ({
+  assertOrganizationEntitlement: vi.fn(async () => undefined),
+}));
 vi.mock("@/modules/conversations/queries", () => ({
   getConversation: vi.fn(),
   listRecentConversationMessages: vi.fn(),

@@ -3,9 +3,11 @@
  * Never calls the AI execution pipeline or any AI authorization gate.
  */
 import "server-only";
+import { unstable_rethrow } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { runWithSupabaseClientOverride } from "@/lib/supabase/client-override";
+import { OperationalError, TenantAccessError } from "@/lib/errors";
 import { logger } from "@/lib/logger";
 import { recordStage } from "@/lib/latency-trace";
 import {
@@ -21,6 +23,7 @@ import {
 } from "@/modules/channels/adapters/registry";
 import type { ChannelDeliverySendResult } from "@/modules/channels/adapters/types";
 import { claimChannelDeliveryJobs } from "@/modules/channels/delivery/claim";
+import { assertOrganizationEntitlement } from "@/modules/entitlements/enforce";
 import type { ChannelAccount, ChannelDeliveryJob } from "@/lib/db/types";
 
 export interface ProcessDueChannelDeliveryJobsOptions {
@@ -78,6 +81,29 @@ async function executeClaimedDeliveryJob(
      the in_reply_to_message_id after scope loading. For now, trace by message_id
      and finalize the trace at the end via any available correlation. */
   try {
+    try {
+      await assertOrganizationEntitlement(job.organization_id);
+    } catch (error) {
+      unstable_rethrow(error);
+      if (error instanceof TenantAccessError) {
+        await persistDeliveryOutcome(job, {
+          ok: false,
+          errorCode: "TENANT_ACCESS_DENIED",
+          retryable: false,
+        });
+        return;
+      }
+      if (error instanceof OperationalError) {
+        await persistDeliveryOutcome(job, {
+          ok: false,
+          errorCode: "OPERATIONAL_ERROR",
+          retryable: true,
+        });
+        return;
+      }
+      throw error;
+    }
+
     const scopeStart = Date.now();
     const scoped = await loadTrustedDeliveryScope(job);
     const scopeDuration = Date.now() - scopeStart;

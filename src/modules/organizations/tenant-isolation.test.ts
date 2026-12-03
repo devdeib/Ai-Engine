@@ -24,7 +24,12 @@ vi.mock("@/lib/supabase/server", () => ({
   createClient: vi.fn(),
 }));
 
+vi.mock("@/modules/entitlements/enforce", () => ({
+  assertOrganizationEntitlement: vi.fn(async () => undefined),
+}));
+
 import { createClient } from "@/lib/supabase/server";
+import { assertOrganizationEntitlement } from "@/modules/entitlements/enforce";
 import { requireOrgMembership, requireOrgRole } from "@/modules/organizations/queries";
 
 // ---------------------------------------------------------------------------
@@ -70,6 +75,7 @@ function makeMemberRow(overrides: Partial<Record<string, unknown>> = {}) {
 describe("requireOrgMembership — tenant isolation boundary", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(assertOrganizationEntitlement).mockResolvedValue(undefined);
   });
 
   it("returns the member record when the user IS a member", async () => {
@@ -107,6 +113,16 @@ describe("requireOrgMembership — tenant isolation boundary", () => {
       threw = e;
     }
     expect(threw).toBeInstanceOf(TenantAccessError);
+    expect(assertOrganizationEntitlement).not.toHaveBeenCalled();
+  });
+
+  it("denies a member when organization access is refused", async () => {
+    mockSupabaseClient(makeMemberRow());
+    vi.mocked(assertOrganizationEntitlement).mockRejectedValueOnce(new TenantAccessError());
+
+    await expect(requireOrgMembership("org-A", "user-1")).rejects.toBeInstanceOf(
+      TenantAccessError
+    );
   });
 
   it("confirms an authenticated user can read their own membership row", async () => {
@@ -128,6 +144,7 @@ describe("requireOrgMembership — tenant isolation boundary", () => {
 describe("requireOrgRole — role enforcement", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(assertOrganizationEntitlement).mockResolvedValue(undefined);
   });
 
   it("returns member when role matches required roles", async () => {

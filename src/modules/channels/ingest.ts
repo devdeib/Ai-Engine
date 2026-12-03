@@ -1,12 +1,20 @@
 /**
  * Channel ingest. Authenticates via the inbound adapter, persists, and enqueues.
  * Never invokes the AI execution pipeline. The worker remains the only caller.
+ *
+ * After the provider signature and destination match, organization access is
+ * checked. A suspended, pending, expired, missing, or soft-deleted entitlement
+ * is acknowledged with the normal success result and is not persisted. Providers
+ * treat that 2xx response as delivery success, so they do not retry the event.
+ * A database failure during the check is thrown and becomes HTTP 500, so the
+ * provider can retry when the lookup is available again.
  */
 import "server-only";
+import { unstable_rethrow } from "next/navigation";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { runWithSupabaseClientOverride } from "@/lib/supabase/client-override";
 import { createClient } from "@/lib/supabase/server";
-import { AuthenticationError } from "@/lib/errors";
+import { AuthenticationError, TenantAccessError } from "@/lib/errors";
 import { logger } from "@/lib/logger";
 import {
   startLatencyTrace,
@@ -15,6 +23,7 @@ import {
   finalizeLatencyTrace,
   type IngestPhaseTimings,
 } from "@/lib/latency-trace";
+import { assertOrganizationEntitlement } from "@/modules/entitlements/enforce";
 import { enqueueAiExecutionJob } from "@/modules/ai/jobs/enqueue";
 import { scheduleAiJobProcessing } from "@/modules/ai/jobs/schedule";
 import { processDueAiJobs } from "@/modules/ai/jobs/worker";
@@ -99,6 +108,20 @@ export async function ingestChannelWebhook(input: {
     const to = normalizeExternalAddress(parsed.event.to);
     if (to !== normalizeExternalAddress(account.provider_destination_id)) {
       throw new AuthenticationError();
+    }
+
+    try {
+      await assertOrganizationEntitlement(account.organization_id);
+    } catch (error) {
+      unstable_rethrow(error);
+      if (error instanceof TenantAccessError) {
+        logger.warn("Channel webhook discarded because organization access is denied", {
+          organizationId: account.organization_id,
+          code: "TENANT_ACCESS_DENIED",
+        });
+        return { accepted: true };
+      }
+      throw error;
     }
 
     const supabase = await createClient();

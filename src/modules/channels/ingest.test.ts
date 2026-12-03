@@ -4,11 +4,14 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { AuthenticationError } from "@/lib/errors";
+import { AuthenticationError, OperationalError, TenantAccessError } from "@/lib/errors";
 import { decideAiAction } from "@/modules/ai/decisions";
 
 vi.mock("@/lib/supabase/server", () => ({
   createClient: vi.fn(),
+}));
+vi.mock("@/modules/entitlements/enforce", () => ({
+  assertOrganizationEntitlement: vi.fn(async () => undefined),
 }));
 vi.mock("@/lib/supabase/admin", () => ({
   createAdminClient: vi.fn(() => ({ role: "service" })),
@@ -38,6 +41,7 @@ import { createClient } from "@/lib/supabase/server";
 import { verifyTestChannelWebhook } from "@/modules/channels/verify";
 import { enqueueAiExecutionJob } from "@/modules/ai/jobs/enqueue";
 import { ingestTestWebhook } from "@/modules/channels/ingest";
+import { assertOrganizationEntitlement } from "@/modules/entitlements/enforce";
 import type { ChannelAccount } from "@/lib/db/types";
 
 const ORG_A = "aaaaaaaa-0000-0000-0000-000000000001";
@@ -358,6 +362,7 @@ describe("ingestTestWebhook", () => {
     vi.clearAllMocks();
     vi.mocked(verifyTestChannelWebhook).mockResolvedValue(account);
     vi.mocked(enqueueAiExecutionJob).mockResolvedValue(undefined);
+    vi.mocked(assertOrganizationEntitlement).mockResolvedValue(undefined);
   });
 
   it("creates a stub lead, identity, conversation, customer message, and channel_ingress job", async () => {
@@ -409,6 +414,54 @@ describe("ingestTestWebhook", () => {
       channelIdentityId: IDENTITY_ID,
     });
     expect(JSON.stringify(store)).not.toContain(ORG_B);
+  });
+
+  it("acknowledges a verified webhook without persisting when access is denied", async () => {
+    const store: Store = {
+      identities: [],
+      leads: [],
+      conversations: [],
+      messages: [],
+      refs: [],
+    };
+    installStore(store);
+    vi.mocked(assertOrganizationEntitlement).mockRejectedValue(new TenantAccessError());
+
+    const result = await ingestTestWebhook({
+      channelAccountId: ACCOUNT_ID,
+      rawBody: payload(),
+      timestampHeader: "1",
+      signatureHeader: "sig",
+    });
+
+    expect(result).toEqual({ accepted: true });
+    expect(store.messages).toHaveLength(0);
+    expect(store.leads).toHaveLength(0);
+    expect(store.conversations).toHaveLength(0);
+    expect(enqueueAiExecutionJob).not.toHaveBeenCalled();
+  });
+
+  it("does not acknowledge a webhook when the entitlement lookup fails", async () => {
+    const store: Store = {
+      identities: [],
+      leads: [],
+      conversations: [],
+      messages: [],
+      refs: [],
+    };
+    installStore(store);
+    vi.mocked(assertOrganizationEntitlement).mockRejectedValue(new OperationalError());
+
+    await expect(
+      ingestTestWebhook({
+        channelAccountId: ACCOUNT_ID,
+        rawBody: payload(),
+        timestampHeader: "1",
+        signatureHeader: "sig",
+      })
+    ).rejects.toBeInstanceOf(OperationalError);
+    expect(store.messages).toHaveLength(0);
+    expect(enqueueAiExecutionJob).not.toHaveBeenCalled();
   });
 
   it("returns 200 without a second message or job row for a duplicate provider id", async () => {
