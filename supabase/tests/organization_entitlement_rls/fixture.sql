@@ -87,12 +87,14 @@ CREATE TABLE public.messages (
 
 CREATE TABLE public.lead_follow_ups (
   id UUID PRIMARY KEY,
-  organization_id UUID NOT NULL
+  organization_id UUID NOT NULL,
+  marker TEXT
 );
 
 CREATE TABLE public.appointments (
   id UUID PRIMARY KEY,
-  organization_id UUID NOT NULL
+  organization_id UUID NOT NULL,
+  marker TEXT
 );
 
 CREATE TABLE public.ai_execution_jobs (
@@ -117,7 +119,8 @@ CREATE TABLE public.ai_sales_recommendations (
 
 CREATE TABLE public.channel_accounts (
   id UUID PRIMARY KEY,
-  organization_id UUID NOT NULL
+  organization_id UUID NOT NULL,
+  marker TEXT
 );
 
 CREATE TABLE public.channel_account_secrets (
@@ -141,7 +144,8 @@ CREATE TABLE public.channel_delivery_jobs (
 );
 
 CREATE TABLE public.organization_sales_profiles (
-  organization_id UUID PRIMARY KEY
+  organization_id UUID PRIMARY KEY,
+  marker TEXT
 );
 
 CREATE OR REPLACE FUNCTION public.auth_user_role_in_org(p_organization_id UUID)
@@ -542,7 +546,11 @@ INSERT INTO auth.users (id) VALUES
   ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa6'),
   ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa7'),
   ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa8'),
-  ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa9');
+  ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa9'),
+  ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa10'),
+  ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa11'),
+  ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa12'),
+  ('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa13');
 
 INSERT INTO public.organizations (id, deleted_at) VALUES
   ('11111111-1111-4111-8111-111111111111', NULL),
@@ -574,7 +582,31 @@ INSERT INTO public.organization_members (organization_id, user_id, role) VALUES
   ('66666666-6666-4666-8666-666666666666', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa6', 'owner'),
   ('77777777-7777-4777-8777-777777777777', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa7', 'owner'),
   ('88888888-8888-4888-8888-888888888888', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa8', 'owner'),
-  ('99999999-9999-4999-8999-999999999999', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1', 'owner');
+  ('99999999-9999-4999-8999-999999999999', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1', 'owner'),
+  ('11111111-1111-4111-8111-111111111111', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa10', 'agent'),
+  ('11111111-1111-4111-8111-111111111111', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa13', 'admin'),
+  ('22222222-2222-4222-8222-222222222222', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaa11', 'owner');
+
+INSERT INTO public.lead_follow_ups (id, organization_id, marker) VALUES
+  ('f0f0f0f0-f0f0-40f0-80f0-f0f0f0f0f0a1', '11111111-1111-4111-8111-111111111111', 'follow-a'),
+  ('f0f0f0f0-f0f0-40f0-80f0-f0f0f0f0f0b2', '22222222-2222-4222-8222-222222222222', 'follow-b'),
+  ('f0f0f0f0-f0f0-40f0-80f0-f0f0f0f0f0c3', '33333333-3333-4333-8333-333333333333', 'follow-suspended'),
+  ('f0f0f0f0-f0f0-40f0-80f0-f0f0f0f0f0d4', '77777777-7777-4777-8777-777777777777', 'follow-deleted');
+
+INSERT INTO public.appointments (id, organization_id, marker) VALUES
+  ('a0a0a0a0-a0a0-40a0-80a0-a0a0a0a0a0a1', '11111111-1111-4111-8111-111111111111', 'appt-a'),
+  ('a0a0a0a0-a0a0-40a0-80a0-a0a0a0a0a0b2', '22222222-2222-4222-8222-222222222222', 'appt-b'),
+  ('a0a0a0a0-a0a0-40a0-80a0-a0a0a0a0a0c3', '33333333-3333-4333-8333-333333333333', 'appt-suspended');
+
+INSERT INTO public.channel_accounts (id, organization_id, marker) VALUES
+  ('c0c0c0c0-c0c0-40c0-80c0-c0c0c0c0c0a1', '11111111-1111-4111-8111-111111111111', 'channel-a'),
+  ('c0c0c0c0-c0c0-40c0-80c0-c0c0c0c0c0b2', '22222222-2222-4222-8222-222222222222', 'channel-b'),
+  ('c0c0c0c0-c0c0-40c0-80c0-c0c0c0c0c0c3', '33333333-3333-4333-8333-333333333333', 'channel-suspended');
+
+INSERT INTO public.organization_sales_profiles (organization_id, marker) VALUES
+  ('11111111-1111-4111-8111-111111111111', 'profile-a'),
+  ('22222222-2222-4222-8222-222222222222', 'profile-b'),
+  ('33333333-3333-4333-8333-333333333333', 'profile-suspended');
 
 INSERT INTO public.leads (id, organization_id) VALUES
   ('bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb1', '11111111-1111-4111-8111-111111111111'),
