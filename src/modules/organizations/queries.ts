@@ -11,6 +11,7 @@
 import "server-only";
 import { createClient } from "@/lib/supabase/server";
 import { TenantAccessError, NotFoundError } from "@/lib/errors";
+import { assertOrganizationEntitlement } from "@/modules/entitlements/enforce";
 import type {
   Organization,
   OrganizationMember,
@@ -24,6 +25,8 @@ import type {
  *
  * This is the primary authorization guard for all organization operations.
  * Call it at the start of any function that touches org-scoped data.
+ * Membership is verified before the entitlement read. A non-member never
+ * reaches the service-role entitlement lookup.
  */
 export async function requireOrgMembership(
   organizationId: string,
@@ -41,6 +44,8 @@ export async function requireOrgMembership(
   if (error || !data) {
     throw new TenantAccessError();
   }
+
+  await assertOrganizationEntitlement(organizationId);
 
   return data;
 }

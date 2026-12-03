@@ -11,6 +11,9 @@ vi.mock("@/lib/supabase/server", () => ({
 vi.mock("@/modules/organizations/queries", () => ({
   requireOrgMembership: vi.fn(),
 }));
+vi.mock("@/modules/entitlements/enforce", () => ({
+  assertOrganizationEntitlement: vi.fn(async () => undefined),
+}));
 vi.mock("@/modules/conversations/queries", () => ({
   getConversation: vi.fn(),
   listRecentConversationMessages: vi.fn(),
@@ -64,6 +67,7 @@ import { persistAiSalesAnalysis } from "@/modules/ai/analysis/persist";
 import { persistAiSalesRecommendation } from "@/modules/ai/recommendation/persist";
 import { recommend } from "@/modules/ai/recommendation/policy";
 import { executeFromRecommendation } from "@/modules/ai/execution/execute";
+import { assertOrganizationEntitlement } from "@/modules/entitlements/enforce";
 import { processConversationMessage } from "@/modules/ai/service";
 import { enqueueOutboundDeliveryIfExternal } from "@/modules/channels/delivery/enqueue";
 import { MockAiProvider } from "@/modules/ai/providers/mock";
@@ -224,6 +228,7 @@ describe("processConversationMessage", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(requireOrgMembership).mockResolvedValue({} as never);
+    vi.mocked(assertOrganizationEntitlement).mockResolvedValue(undefined);
     vi.mocked(getConversation).mockResolvedValue(conversation);
     vi.mocked(listRecentConversationMessages).mockResolvedValue([inbound]);
     vi.mocked(buildAiContext).mockResolvedValue(aiContext);
@@ -237,6 +242,57 @@ describe("processConversationMessage", () => {
     });
   });
 
+  it("rejects a non-member operator before entitlement lookup", async () => {
+    vi.mocked(requireOrgMembership).mockRejectedValue(new TenantAccessError());
+
+    await expect(
+      processConversationMessage(ORG_A, CONV_1, { kind: "operator", userId: USER_1 }, {
+        provider: new MockAiProvider("Hi"),
+      })
+    ).rejects.toThrow(TenantAccessError);
+    expect(requireOrgMembership).toHaveBeenCalledWith(ORG_A, USER_1);
+    expect(assertOrganizationEntitlement).not.toHaveBeenCalled();
+    expect(getConversation).not.toHaveBeenCalled();
+  });
+
+  it("checks operator membership before entitlement for an active organization", async () => {
+    const order: string[] = [];
+    vi.mocked(requireOrgMembership).mockImplementation(async () => {
+      order.push("membership");
+      return {} as never;
+    });
+    vi.mocked(assertOrganizationEntitlement).mockImplementation(async () => {
+      order.push("entitlement");
+    });
+    vi.mocked(getConversation).mockResolvedValue({
+      ...conversation,
+      status: "closed",
+    });
+
+    const result = await processConversationMessage(
+      ORG_A,
+      CONV_1,
+      { kind: "operator", userId: USER_1 },
+      { provider: new MockAiProvider("Hi") }
+    );
+
+    expect(result).toEqual({ outcome: "skipped", reason: "closed" });
+    expect(order.slice(0, 2)).toEqual(["membership", "entitlement"]);
+    expect(getConversation).toHaveBeenCalled();
+  });
+
+  it("does not run AI when organization access is denied", async () => {
+    vi.mocked(assertOrganizationEntitlement).mockRejectedValue(new TenantAccessError());
+
+    await expect(
+      processConversationMessage(ORG_A, CONV_1, { kind: "operator", userId: USER_1 }, {
+        provider: new MockAiProvider("Hi"),
+      })
+    ).rejects.toThrow(TenantAccessError);
+    expect(requireOrgMembership).toHaveBeenCalledWith(ORG_A, USER_1);
+    expect(getConversation).not.toHaveBeenCalled();
+  });
+
   it("rejects unauthenticated org access", async () => {
     vi.mocked(requireOrgMembership).mockRejectedValue(new TenantAccessError());
     await expect(
@@ -244,6 +300,7 @@ describe("processConversationMessage", () => {
         provider: new MockAiProvider("Hi"),
       })
     ).rejects.toThrow(TenantAccessError);
+    expect(assertOrganizationEntitlement).not.toHaveBeenCalled();
   });
 
   it("rejects a cross-tenant conversation", async () => {
@@ -953,6 +1010,17 @@ describe("processConversationMessage", () => {
       author_type: "customer",
       channel_identity_id: identityId,
     };
+
+    it("checks entitlement before loading conversation data", async () => {
+      vi.mocked(assertOrganizationEntitlement).mockRejectedValue(new TenantAccessError());
+
+      await expect(
+        processConversationMessage(ORG_A, CONV_1, { kind: "channel_ingress" })
+      ).rejects.toThrow(TenantAccessError);
+      expect(requireOrgMembership).not.toHaveBeenCalled();
+      expect(getConversation).not.toHaveBeenCalled();
+      expect(listRecentConversationMessages).not.toHaveBeenCalled();
+    });
 
     it("does not require membership or an auth user", async () => {
       vi.mocked(getConversation).mockResolvedValue(externalConversation);

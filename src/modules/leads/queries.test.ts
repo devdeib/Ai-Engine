@@ -31,6 +31,9 @@ import { TenantAccessError, NotFoundError } from "@/lib/errors";
 vi.mock("@/lib/supabase/server", () => ({
   createClient: vi.fn(),
 }));
+vi.mock("@/modules/entitlements/enforce", () => ({
+  assertOrganizationEntitlement: vi.fn(async () => undefined),
+}));
 
 import { createClient } from "@/lib/supabase/server";
 import { listLeads, getLead } from "@/modules/leads/queries";

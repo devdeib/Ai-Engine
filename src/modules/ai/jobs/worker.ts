@@ -3,12 +3,14 @@
  * This module must not build prompts, call providers, or insert AI messages.
  */
 import "server-only";
+import { unstable_rethrow } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { runWithSupabaseClientOverride } from "@/lib/supabase/client-override";
-import { ConflictError } from "@/lib/errors";
+import { ConflictError, OperationalError, TenantAccessError } from "@/lib/errors";
 import { logger } from "@/lib/logger";
 import { recordQueueWait, recordStage } from "@/lib/latency-trace";
+import { assertOrganizationEntitlement } from "@/modules/entitlements/enforce";
 import { processConversationMessage } from "@/modules/ai/service";
 import {
   channelIngressPrincipal,
@@ -72,6 +74,25 @@ async function drainDueAiJobs(
 
 async function executeClaimedJob(job: AiExecutionJob): Promise<void> {
   try {
+    try {
+      await assertOrganizationEntitlement(job.organization_id);
+    } catch (error) {
+      unstable_rethrow(error);
+      if (error instanceof TenantAccessError) {
+        await markJobFailed(job, "TENANT_ACCESS_DENIED");
+        return;
+      }
+      if (error instanceof OperationalError) {
+        if (job.attempt_count < job.max_attempts) {
+          await markJobRetry(job, "OPERATIONAL_ERROR");
+          return;
+        }
+        await markJobFailed(job, "OPERATIONAL_ERROR");
+        return;
+      }
+      throw error;
+    }
+
     recordStage(job.inbound_message_id, "job_scope_check_start");
     const scoped = await loadTrustedJobScope(job);
     if (!scoped) {

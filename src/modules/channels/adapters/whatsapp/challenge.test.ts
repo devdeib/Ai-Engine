@@ -1,8 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { AuthenticationError } from "@/lib/errors";
+import { AuthenticationError, OperationalError, TenantAccessError } from "@/lib/errors";
 
 vi.mock("@/lib/supabase/server", () => ({
   createClient: vi.fn(),
+}));
+vi.mock("@/modules/entitlements/enforce", () => ({
+  assertOrganizationEntitlement: vi.fn(async () => undefined),
 }));
 vi.mock("@/lib/supabase/admin", () => ({
   createAdminClient: vi.fn(() => ({ role: "service" })),
@@ -15,6 +18,7 @@ vi.mock("@/lib/supabase/client-override", () => ({
 
 import { createClient } from "@/lib/supabase/server";
 import { handleWhatsAppWebhookChallenge } from "@/modules/channels/adapters/whatsapp/challenge";
+import { assertOrganizationEntitlement } from "@/modules/entitlements/enforce";
 
 const ACCOUNT_ID = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 const ORG_A = "aaaaaaaa-0000-0000-0000-000000000001";
@@ -94,6 +98,7 @@ describe("handleWhatsAppWebhookChallenge", () => {
     vi.clearAllMocks();
     inserts.length = 0;
     mockAccount(activeWhatsApp, VERIFY_TOKEN);
+    vi.mocked(assertOrganizationEntitlement).mockResolvedValue(undefined);
   });
 
   it("returns the exact challenge for a valid verify token", async () => {
@@ -152,6 +157,29 @@ describe("handleWhatsAppWebhookChallenge", () => {
         searchParams: params(),
       })
     ).rejects.toBeInstanceOf(AuthenticationError);
+  });
+
+  it("does not echo the challenge when organization access is denied", async () => {
+    vi.mocked(assertOrganizationEntitlement).mockRejectedValue(new TenantAccessError());
+
+    await expect(
+      handleWhatsAppWebhookChallenge({
+        channelAccountId: ACCOUNT_ID,
+        searchParams: params(),
+      })
+    ).rejects.toBeInstanceOf(AuthenticationError);
+    expect(inserts).toHaveLength(0);
+  });
+
+  it("does not convert an entitlement lookup failure into success", async () => {
+    vi.mocked(assertOrganizationEntitlement).mockRejectedValue(new OperationalError());
+
+    await expect(
+      handleWhatsAppWebhookChallenge({
+        channelAccountId: ACCOUNT_ID,
+        searchParams: params(),
+      })
+    ).rejects.toBeInstanceOf(OperationalError);
   });
 
   it("rejects an unknown account without leaking existence", async () => {

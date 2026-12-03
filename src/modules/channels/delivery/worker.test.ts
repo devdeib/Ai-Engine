@@ -2,10 +2,14 @@
  * Channel delivery worker tests. Delivery is not an AI execution authority.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { OperationalError, TenantAccessError } from "@/lib/errors";
 import type { ChannelDeliveryJob } from "@/lib/db/types";
 
 vi.mock("@/lib/supabase/server", () => ({
   createClient: vi.fn(),
+}));
+vi.mock("@/modules/entitlements/enforce", () => ({
+  assertOrganizationEntitlement: vi.fn(async () => undefined),
 }));
 vi.mock("@/lib/supabase/admin", () => ({
   createAdminClient: vi.fn(() => ({ role: "service" })),
@@ -58,6 +62,7 @@ import { processConversationMessage } from "@/modules/ai/service";
 import { executeFromRecommendation } from "@/modules/ai/execution/execute";
 import { escalateToHuman, pauseAI, resumeAI } from "@/modules/ai/handoff";
 import { processDueChannelDeliveryJobs } from "@/modules/channels/delivery/worker";
+import { assertOrganizationEntitlement } from "@/modules/entitlements/enforce";
 import type { ChannelDeliveryAdapter } from "@/modules/channels/adapters/types";
 
 const ORG_A = "aaaaaaaa-0000-0000-0000-000000000001";
@@ -281,6 +286,7 @@ describe("processDueChannelDeliveryJobs", () => {
       ok: true,
       providerMessageId: `loopback:${MSG_1}`,
     }));
+    vi.mocked(assertOrganizationEntitlement).mockResolvedValue(undefined);
   });
 
   it("marks adapter delivery sent without invoking AI execution", async () => {
@@ -615,5 +621,47 @@ describe("processDueChannelDeliveryJobs", () => {
       limit: 5,
       organizationId: null,
     });
+  });
+
+  it("does not deliver a suspended organization's queued job", async () => {
+    const { jobPatches } = mockDeliveryScope();
+    const send = mockSend(async () => ({
+      ok: true,
+      providerMessageId: `loopback:${MSG_1}`,
+    }));
+    vi.mocked(assertOrganizationEntitlement).mockRejectedValue(new TenantAccessError());
+    vi.mocked(claimChannelDeliveryJobs).mockResolvedValue([makeJob()]);
+
+    await processDueChannelDeliveryJobs({ organizationId: ORG_A });
+
+    expect(send).not.toHaveBeenCalled();
+    expect(jobPatches[0]).toEqual(
+      expect.objectContaining({
+        status: "failed",
+        last_error_code: "TENANT_ACCESS_DENIED",
+      })
+    );
+  });
+
+  it("retries a delivery job when the entitlement lookup fails", async () => {
+    const { jobPatches } = mockDeliveryScope();
+    const send = mockSend(async () => ({
+      ok: true,
+      providerMessageId: `loopback:${MSG_1}`,
+    }));
+    vi.mocked(assertOrganizationEntitlement).mockRejectedValue(new OperationalError());
+    vi.mocked(claimChannelDeliveryJobs).mockResolvedValue([
+      makeJob({ attempt_count: 1, max_attempts: 3 }),
+    ]);
+
+    await processDueChannelDeliveryJobs({ organizationId: ORG_A });
+
+    expect(send).not.toHaveBeenCalled();
+    expect(jobPatches[0]).toEqual(
+      expect.objectContaining({
+        status: "pending",
+        last_error_code: "OPERATIONAL_ERROR",
+      })
+    );
   });
 });

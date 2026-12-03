@@ -12,8 +12,9 @@
 import "server-only";
 import { type NextRequest } from "next/server";
 import { createClient } from "@/lib/supabase/server";
-import { requireOrgMembership } from "@/modules/organizations/queries";
 import { AuthenticationError, TenantAccessError } from "@/lib/errors";
+import { assertOrganizationEntitlement } from "@/modules/entitlements/enforce";
+import { requireOrgMembership } from "@/modules/organizations/queries";
 import type { User } from "@supabase/supabase-js";
 import type { OrganizationMember, MemberRole } from "@/lib/db/types";
 
@@ -66,6 +67,10 @@ export async function getOrgContext(
   if (requiredRoles && !requiredRoles.includes(member.role)) {
     throw new TenantAccessError();
   }
+
+  // Membership already enforces entitlement. Repeat the shared check so this
+  // route boundary stays explicit if a caller later changes membership.
+  await assertOrganizationEntitlement(organizationId);
 
   return { user, member, organizationId };
 }

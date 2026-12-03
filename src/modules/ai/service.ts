@@ -14,8 +14,9 @@
  */
 import "server-only";
 import { createClient } from "@/lib/supabase/server";
-import { requireOrgMembership } from "@/modules/organizations/queries";
 import { ConflictError, ValidationError } from "@/lib/errors";
+import { assertOrganizationEntitlement } from "@/modules/entitlements/enforce";
+import { requireOrgMembership } from "@/modules/organizations/queries";
 import {
   getConversation,
   listRecentConversationMessages,
@@ -125,11 +126,13 @@ export async function processConversationMessage(
   const userId = principalUserId(principal);
   if (principal.kind === "operator") {
     await requireOrgMembership(organizationId, principal.userId);
+    await assertOrganizationEntitlement(organizationId);
+  } else {
+    await assertOrganizationEntitlement(organizationId);
   }
 
-  /* Conversation and recent messages load concurrently. Membership still runs
-     for operator callers. The message query stays scoped by organization_id
-     and conversation_id; getConversation is the existence gate for this turn. */
+  /* Membership and entitlement are settled before any conversation load.
+     The message query stays scoped by organization_id and conversation_id. */
   const loadStart = Date.now();
   let convDuration = 0;
   let msgDuration = 0;

@@ -1,11 +1,19 @@
 /**
  * WhatsApp GET hub challenge. No CRM persistence, no AI, no messages.
+ *
+ * The verify token is checked before organization access. A denied organization
+ * receives the same generic authentication error as a bad token and the
+ * challenge is not echoed, so webhook subscription does not complete. This
+ * handshake is not the message-delivery retry loop. Message webhooks are
+ * acknowledged without persistence in channel ingest.
  */
 import "server-only";
+import { unstable_rethrow } from "next/navigation";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { runWithSupabaseClientOverride } from "@/lib/supabase/client-override";
 import { createClient } from "@/lib/supabase/server";
-import { AuthenticationError } from "@/lib/errors";
+import { AuthenticationError, TenantAccessError } from "@/lib/errors";
+import { assertOrganizationEntitlement } from "@/modules/entitlements/enforce";
 import { signaturesMatch } from "@/modules/channels/hmac";
 import { WHATSAPP_HUB_MODE_SUBSCRIBE } from "@/modules/channels/adapters/whatsapp/constants";
 import { loadChannelAccountSecrets } from "@/modules/channels/secrets";
@@ -63,6 +71,16 @@ export async function handleWhatsAppWebhookChallenge(input: {
 
     if (!verifyTokensMatch(secrets.webhookVerifyToken, providedToken)) {
       throw genericAuth();
+    }
+
+    try {
+      await assertOrganizationEntitlement(account.organization_id);
+    } catch (error) {
+      unstable_rethrow(error);
+      if (error instanceof TenantAccessError) {
+        throw genericAuth();
+      }
+      throw error;
     }
 
     return challenge;
