@@ -29,8 +29,8 @@ vi.mock("@/modules/auth/actions", () => ({
   signOutAction: vi.fn(),
 }));
 
-import AdminConsoleLayout from "@/app/admin/(console)/layout";
-import AdminHomePage from "@/app/admin/(console)/page";
+import AdminConsoleLayout from "@/app/admin/(console)/(shell)/layout";
+import AdminHomePage from "@/app/admin/(console)/(shell)/page";
 
 const ADMIN_ID = "11111111-1111-4111-8111-111111111111";
 

@@ -22,8 +22,8 @@ vi.mock("@/modules/auth/actions", () => ({
   signOutAction: vi.fn(),
 }));
 
-import AdminConsoleLayout from "@/app/admin/(console)/layout";
-import AdminOrganizationsPage from "@/app/admin/(console)/organizations/page";
+import AdminConsoleLayout from "@/app/admin/(console)/(shell)/layout";
+import AdminOrganizationsPage from "@/app/admin/(console)/(shell)/organizations/page";
 
 describe("platform admin organizations placeholder", () => {
   beforeEach(() => {

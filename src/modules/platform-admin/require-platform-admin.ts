@@ -9,6 +9,7 @@
  * A database, network, or query failure is an operational failure.
  */
 import "server-only";
+import { cache } from "react";
 import { createClient } from "@/lib/supabase/server";
 import { createAdminClient } from "@/lib/supabase/admin";
 import {
@@ -84,8 +85,16 @@ async function readOwnDisplayName(
   }
 }
 
-export async function requirePlatformAdmin(): Promise<PlatformAdminIdentity> {
-  const supabase = await createClient();
+async function loadPlatformAdmin(): Promise<PlatformAdminIdentity> {
+  let supabase: Awaited<ReturnType<typeof createClient>>;
+  try {
+    supabase = await createClient();
+  } catch {
+    logger.error("Platform admin session lookup failed", {
+      code: "CLIENT_CONSTRUCTION_FAILED",
+    });
+    throw new OperationalError(PLATFORM_ADMIN_UNAVAILABLE);
+  }
 
   let session: {
     data: { user: { id: string; email?: string | null } | null };
@@ -148,3 +157,13 @@ export async function requirePlatformAdmin(): Promise<PlatformAdminIdentity> {
     displayName: await readOwnDisplayName(supabase, user.id),
   };
 }
+
+/**
+ * One lookup per server render. React's cache() stores the result on the
+ * request dispatcher Next.js installs for that render. It is not a
+ * persistent cache, has no revalidation key, and does not keep a
+ * module-level map. A later request runs the lookup again. Without that
+ * dispatcher the function is called every time, so tests and direct calls
+ * still execute the authorization check.
+ */
+export const requirePlatformAdmin = cache(loadPlatformAdmin);

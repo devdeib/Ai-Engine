@@ -150,7 +150,13 @@ describe("PostgreSQL 15 execution harness", () => {
 
 describe("platform admin application contract", () => {
   it("authorizes only the session user against platform_admins", () => {
-    expect(requireSource).toContain('export async function requirePlatformAdmin()');
+    expect(requireSource).toContain("export const requirePlatformAdmin = cache(");
+    expect(requireSource).toContain('import { cache } from "react"');
+    expect(requireSource).not.toContain("unstable_cache");
+    expect(requireSource).not.toContain("revalidateTag");
+    expect(requireSource).not.toContain("revalidatePath");
+    expect(requireSource).toContain("await createClient()");
+    expect(requireSource).toContain("CLIENT_CONSTRUCTION_FAILED");
     expect(requireSource).toContain("auth.getUser()");
     expect(requireSource).toContain('.from("platform_admins")');
     expect(requireSource).toContain('.eq("user_id", user.id)');

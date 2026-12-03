@@ -137,6 +137,23 @@ describe("requirePlatformAdmin", () => {
     expect(admin.from).not.toHaveBeenCalled();
   });
 
+  it("treats a rejected createClient() as an operational error", async () => {
+    vi.mocked(createClient).mockRejectedValue(
+      new Error("cookies() was called outside a request scope")
+    );
+    const admin = mockPlatformAdminRead({ data: null, error: null });
+
+    const error = await requirePlatformAdmin().catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(OperationalError);
+    expect(error).not.toBeInstanceOf(AuthorizationError);
+    expect(error).not.toBeInstanceOf(AuthenticationError);
+    expect((error as OperationalError).message).toBe(UNAVAILABLE);
+    expect((error as OperationalError).message).not.toMatch(
+      /cookies|request scope|supabase/i
+    );
+    expect(admin.from).not.toHaveBeenCalled();
+  });
+
   it("treats a thrown session lookup as an operational error", async () => {
     vi.mocked(createClient).mockResolvedValue({
       auth: {
