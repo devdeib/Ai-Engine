@@ -123,16 +123,16 @@ export async function processConversationMessage(
   principal: AiExecutionPrincipal,
   options: ProcessConversationMessageOptions = {}
 ): Promise<AiExecutionResult> {
-  await assertOrganizationEntitlement(organizationId);
-
   const userId = principalUserId(principal);
   if (principal.kind === "operator") {
     await requireOrgMembership(organizationId, principal.userId);
+    await assertOrganizationEntitlement(organizationId);
+  } else {
+    await assertOrganizationEntitlement(organizationId);
   }
 
-  /* Conversation and recent messages load concurrently. Membership still runs
-     for operator callers. The message query stays scoped by organization_id
-     and conversation_id; getConversation is the existence gate for this turn. */
+  /* Membership and entitlement are settled before any conversation load.
+     The message query stays scoped by organization_id and conversation_id. */
   const loadStart = Date.now();
   let convDuration = 0;
   let msgDuration = 0;
