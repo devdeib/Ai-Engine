@@ -10,10 +10,16 @@ export function getAdminPageMeta(pathname: string): AdminPageMeta {
       description: "Central administration for the ZEUS platform",
     };
   }
-  if (pathname === "/admin/organizations" || pathname.startsWith("/admin/organizations/")) {
+  if (pathname === "/admin/organizations") {
     return {
       title: "Organizations",
       description: "Companies using ZEUS",
+    };
+  }
+  if (pathname.startsWith("/admin/organizations/")) {
+    return {
+      title: "Organization",
+      description: "Company record",
     };
   }
   if (pathname === "/admin/audit" || pathname.startsWith("/admin/audit/")) {

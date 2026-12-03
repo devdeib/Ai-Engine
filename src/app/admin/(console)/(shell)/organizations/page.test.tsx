@@ -99,7 +99,7 @@ describe("platform admin organizations directory", () => {
     listPlatformOrganizations.mockResolvedValue(directory);
   });
 
-  it("renders the directory without owner ids or a detail link", async () => {
+  it("renders the directory and links each company to its record", async () => {
     render(
       await AdminConsoleLayout({
         children: await AdminOrganizationsPage({
@@ -129,7 +129,16 @@ describe("platform admin organizations directory", () => {
       "href",
       "/admin/organizations?page=2&pageSize=20"
     );
-    expect(screen.queryByRole("link", { name: "Northwind Realty" })).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Northwind Realty" })).toHaveAttribute(
+      "href",
+      `/admin/organizations/${ORG_ID}`
+    );
+    expect(
+      screen.getByRole("link", { name: "Expired Realty" })
+    ).toHaveAttribute(
+      "href",
+      "/admin/organizations/bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+    );
     expect(document.body.textContent).not.toContain(ORG_ID);
     expect(document.body.textContent).not.toContain(USER_ID);
     expect(listPlatformOrganizations).toHaveBeenCalledWith({
