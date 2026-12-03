@@ -1,5 +1,8 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, it, expect, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import React from "react";
 import type { OrganizationWithRole, Profile } from "@/lib/db/types";
 
@@ -48,6 +51,7 @@ describe("DashboardShell navigation", () => {
         profile={profile}
         organizations={[organization]}
         currentOrganization={organization}
+        isPlatformAdmin={false}
       >
         <div>content</div>
       </DashboardShell>
@@ -63,6 +67,7 @@ describe("DashboardShell navigation", () => {
         profile={profile}
         organizations={[organization]}
         currentOrganization={organization}
+        isPlatformAdmin={false}
       >
         <div>content</div>
       </DashboardShell>
@@ -79,6 +84,7 @@ describe("DashboardShell navigation", () => {
         profile={profile}
         organizations={[organization]}
         currentOrganization={organization}
+        isPlatformAdmin={false}
       >
         <div>content</div>
       </DashboardShell>
@@ -97,6 +103,7 @@ describe("DashboardShell navigation", () => {
         profile={profile}
         organizations={[organization]}
         currentOrganization={organization}
+        isPlatformAdmin={false}
       >
         <div>content</div>
       </DashboardShell>
@@ -107,5 +114,52 @@ describe("DashboardShell navigation", () => {
     for (const link of links) {
       expect(link).toHaveAttribute("href", "/dashboard/identities");
     }
+  });
+
+  it("shows a Platform Admin link only for a platform admin", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <DashboardShell
+        profile={profile}
+        organizations={[organization]}
+        currentOrganization={organization}
+        isPlatformAdmin
+      >
+        <div>content</div>
+      </DashboardShell>
+    );
+
+    const links = screen.getAllByRole("link", { name: "Platform Admin" });
+    expect(links).toHaveLength(1);
+    expect(links[0]).toHaveAttribute("href", "/admin");
+    expect(screen.getByText("Platform")).toBeInTheDocument();
+    expect(screen.getAllByRole("link", { name: "Leads" }).length).toBeGreaterThan(0);
+
+    await user.click(screen.getByRole("button", { name: "Open menu" }));
+    expect(screen.getAllByRole("link", { name: "Platform Admin" })).toHaveLength(2);
+
+    rerender(
+      <DashboardShell
+        profile={profile}
+        organizations={[organization]}
+        currentOrganization={organization}
+        isPlatformAdmin={false}
+      >
+        <div>content</div>
+      </DashboardShell>
+    );
+    expect(screen.queryByRole("link", { name: "Platform Admin" })).not.toBeInTheDocument();
+  });
+
+  it("does not decide platform access in the client shell", () => {
+    const source = readFileSync(
+      resolve(process.cwd(), "src/components/dashboard/dashboard-shell.tsx"),
+      "utf8"
+    );
+    expect(source).not.toContain("requirePlatformAdmin");
+    expect(source).not.toContain("@/lib/supabase/admin");
+    expect(source).not.toContain("createClient");
+    expect(source).not.toContain("organization_members");
+    expect(source).not.toContain("platform_admins");
   });
 });

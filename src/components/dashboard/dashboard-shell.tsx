@@ -17,6 +17,7 @@ import {
   Menu,
   X,
   Building,
+  ShieldCheck,
 } from "lucide-react";
 import { useState, useTransition } from "react";
 import { cn } from "@/lib/utils";
@@ -49,10 +50,15 @@ const workspaceNav: NavItem[] = [
   { label: "Settings", href: "/dashboard/settings", icon: Settings },
 ];
 
+const platformNav: NavItem[] = [
+  { label: "Platform Admin", href: "/admin", icon: ShieldCheck },
+];
+
 interface DashboardShellProps {
   profile: Profile;
   organizations: OrganizationWithRole[];
   currentOrganization: OrganizationWithRole | null;
+  isPlatformAdmin: boolean;
   children: React.ReactNode;
 }
 
@@ -60,6 +66,7 @@ export function DashboardShell({
   profile,
   organizations,
   currentOrganization,
+  isPlatformAdmin,
   children,
 }: DashboardShellProps) {
   const pathname = usePathname();
@@ -74,6 +81,7 @@ export function DashboardShell({
           profile={profile}
           organizations={organizations}
           currentOrganization={currentOrganization}
+          isPlatformAdmin={isPlatformAdmin}
         />
       </aside>
 
@@ -96,6 +104,7 @@ export function DashboardShell({
               profile={profile}
               organizations={organizations}
               currentOrganization={currentOrganization}
+              isPlatformAdmin={isPlatformAdmin}
             />
           </aside>
         </div>
@@ -148,11 +157,13 @@ function SidebarContent({
   profile,
   organizations,
   currentOrganization,
+  isPlatformAdmin,
 }: {
   pathname: string;
   profile: Profile;
   organizations: OrganizationWithRole[];
   currentOrganization: OrganizationWithRole | null;
+  isPlatformAdmin: boolean;
 }) {
   return (
     <>
@@ -175,6 +186,9 @@ function SidebarContent({
       <nav className="flex-1 overflow-y-auto px-3 py-3">
         <NavSection title="Main" items={mainNav} pathname={pathname} />
         <NavSection title="Workspace" items={workspaceNav} pathname={pathname} />
+        {isPlatformAdmin ? (
+          <NavSection title="Platform" items={platformNav} pathname={pathname} />
+        ) : null}
       </nav>
 
       <div className="border-t border-sidebar-border px-3 py-3">

@@ -7,6 +7,7 @@ import {
 } from "@/modules/auth/queries";
 import { DashboardShell } from "@/components/dashboard/dashboard-shell";
 import { isEmailConfirmed } from "@/modules/auth/email-confirmation";
+import { isCurrentUserPlatformAdmin } from "@/modules/platform-admin/dashboard-shortcut";
 
 export default async function DashboardLayout({
   children,
@@ -26,9 +27,10 @@ export default async function DashboardLayout({
     redirect("/auth/check-email");
   }
 
-  const [profile, organizations] = await Promise.all([
+  const [profile, organizations, isPlatformAdmin] = await Promise.all([
     getCurrentProfile(),
     getUserOrganizations(),
+    isCurrentUserPlatformAdmin(),
   ]);
 
   const currentOrg = await getCurrentOrganization(organizations);
@@ -38,6 +40,7 @@ export default async function DashboardLayout({
       profile={profile}
       organizations={organizations}
       currentOrganization={currentOrg}
+      isPlatformAdmin={isPlatformAdmin}
     >
       {children}
     </DashboardShell>
