@@ -150,15 +150,32 @@ describe("PostgreSQL 15 execution harness", () => {
 
 describe("platform admin application contract", () => {
   it("authorizes only the session user against platform_admins", () => {
-    expect(requireSource).toContain('export async function requirePlatformAdmin()');
+    expect(requireSource).toContain("export const requirePlatformAdmin = cache(");
+    expect(requireSource).toContain('import { cache } from "react"');
+    expect(requireSource).not.toContain("unstable_cache");
+    expect(requireSource).not.toContain("revalidateTag");
+    expect(requireSource).not.toContain("revalidatePath");
+    expect(requireSource).toContain("await createClient()");
+    expect(requireSource).toContain("unstable_rethrow(error)");
+    expect(requireSource).toContain("CLIENT_CONSTRUCTION_FAILED");
     expect(requireSource).toContain("auth.getUser()");
     expect(requireSource).toContain('.from("platform_admins")');
     expect(requireSource).toContain('.eq("user_id", user.id)');
+    expect(requireSource).toContain("new OperationalError(");
+    expect(requireSource).toContain(
+      "Platform administration is temporarily unavailable."
+    );
     expect(requireSource).not.toContain("organization_members");
     expect(requireSource).not.toContain(".insert(");
     expect(requireSource).not.toContain(".update(");
     expect(requireSource).not.toContain(".delete(");
     expect(requireSource).toContain('import "server-only"');
+    const lookupBranch = requireSource.slice(
+      requireSource.indexOf("if (lookupError)"),
+      requireSource.indexOf("if (!row")
+    );
+    expect(lookupBranch).toContain("OperationalError");
+    expect(lookupBranch).not.toContain("AuthorizationError");
   });
 
   it("bootstraps only through the RPC and ignores client identity fields", () => {
@@ -184,17 +201,30 @@ describe("platform admin application contract", () => {
       const source = readFileSync(file, "utf8");
       const normalized = file.replaceAll("\\", "/");
       const isBootstrapPage = normalized.endsWith("/admin/bootstrap/page.tsx");
-      const isAdminHome = normalized.endsWith("/admin/page.tsx");
+      const isAdminConsole =
+        normalized.includes("/admin/(console)/") &&
+        (normalized.endsWith("/page.tsx") || normalized.endsWith("/layout.tsx"));
       if (!isBootstrapPage) {
         expect(source).not.toContain("bootstrapFirstPlatformAdmin");
         expect(source).not.toContain("bootstrap_first_platform_admin");
       }
-      if (!isAdminHome) {
+      if (isAdminConsole) {
+        expect(source).toContain("guardPlatformAdminPage");
+        expect(source).not.toContain("@/lib/supabase/admin");
+        expect(source).not.toContain("createAdminClient");
+      } else {
         expect(source).not.toContain("requirePlatformAdmin");
+        expect(source).not.toContain("guardPlatformAdminPage");
       }
       if (normalized.includes("/api/")) {
         expect(source).not.toContain("bootstrapFirstPlatformAdmin");
         expect(source).not.toContain("requirePlatformAdmin");
+        expect(source).not.toContain("guardPlatformAdminPage");
+      }
+      if (isClientModule(source)) {
+        expect(source).not.toContain("requirePlatformAdmin");
+        expect(source).not.toContain("guardPlatformAdminPage");
+        expect(source).not.toContain("@/lib/supabase/admin");
       }
     }
     const bootstrapPage = read("src/app/admin/bootstrap/page.tsx");
@@ -243,7 +273,9 @@ describe("platform admin application contract", () => {
         source.includes("@/lib/supabase/admin") ||
         source.includes("@/lib/env.server") ||
         source.includes("SUPABASE_SERVICE_ROLE_KEY") ||
-        source.includes("PLATFORM_ADMIN_BOOTSTRAP_EMAIL")
+        source.includes("PLATFORM_ADMIN_BOOTSTRAP_EMAIL") ||
+        source.includes("requirePlatformAdmin") ||
+        source.includes("guardPlatformAdminPage")
       ) {
         clientImporters.push(file);
       }
