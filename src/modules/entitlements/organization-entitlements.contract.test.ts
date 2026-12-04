@@ -20,6 +20,13 @@ const sqlSuite = readFileSync(
   resolve(process.cwd(), "supabase/tests/organization_entitlements.sql"),
   "utf8"
 );
+const rejectDeletedMigration = readFileSync(
+  resolve(
+    process.cwd(),
+    "supabase/migrations/20261204160000_reject_reactivate_soft_deleted_organization.sql"
+  ),
+  "utf8"
+);
 
 function functionBody(migration: string, name: string): string {
   const start = migration.indexOf(`CREATE OR REPLACE FUNCTION public.${name}`);
@@ -166,6 +173,66 @@ describe("free access corrective migration (no organization cap)", () => {
     expect(freeAccessMigration).not.toContain("assertOrganizationAccess");
     expect(freeAccessMigration).not.toContain("stripe");
     expect(freeAccessMigration).not.toContain("CREATE POLICY");
+  });
+});
+
+describe("soft-deleted reactivate rejection", () => {
+  it("returns ORG_DELETED before any entitlement write and does not change grants", () => {
+    const mutate = functionBody(
+      rejectDeletedMigration,
+      "mutate_organization_entitlement"
+    );
+    const branch = mutate.slice(mutate.indexOf("WHEN 'reactivate' THEN"));
+    const deletedReturn = branch.indexOf("'ORG_DELETED'");
+    const update = branch.indexOf("UPDATE public.organization_entitlements");
+    const insert = branch.indexOf("_insert_entitlement_event");
+
+    expect(mutate).toContain("SECURITY DEFINER");
+    expect(mutate).toContain("SET search_path = public");
+    expect(deletedReturn).toBeGreaterThan(0);
+    expect(update).toBeGreaterThan(deletedReturn);
+    expect(insert).toBeGreaterThan(deletedReturn);
+    expect(mutate).toContain("IF v_row.status = 'suspended' THEN");
+    expect(mutate).toContain("v_idempotent := TRUE");
+    expect(rejectDeletedMigration).not.toMatch(/^\s*GRANT\b/im);
+    expect(rejectDeletedMigration).not.toMatch(/^\s*REVOKE\b/im);
+    expect(sqlSuite).toContain("expected ORG_DELETED for soft-deleted reactivate");
+    expect(sqlSuite).toContain(
+      "soft-deleted reactivate changed the entitlement row"
+    );
+    expect(sqlSuite).toContain("soft-deleted reactivate wrote an entitlement event");
+  });
+});
+
+describe("organization entitlements PostgreSQL job", () => {
+  const workflow = readFileSync(
+    resolve(process.cwd(), ".github/workflows/platform-admin-bootstrap-pg15.yml"),
+    "utf8"
+  );
+  const runner = readFileSync(
+    resolve(process.cwd(), "supabase/tests/organization_entitlements/run.sh"),
+    "utf8"
+  );
+
+  it("runs the real entitlement migrations and the SQL suite on PostgreSQL 15", () => {
+    expect(workflow).toContain("organization-entitlements:");
+    expect(workflow).toContain("zeus_organization_entitlements_test");
+    expect(workflow).toContain("supabase/tests/organization_entitlements/run.sh");
+    expect(workflow).toContain("supabase/tests/platform_admin_bootstrap/run.sh");
+    expect(workflow).toContain("supabase/tests/lookup_auth_user_emails/run.sh");
+    expect(workflow).toContain("supabase/tests/lookup_organization_member_counts/run.sh");
+    expect(workflow).toContain("supabase/tests/organization_entitlement_rls/run.sh");
+    expect(runner).toContain("ON_ERROR_STOP=1");
+    expect(runner).toContain("supabase/tests/organization_entitlements.sql");
+    expect(runner.indexOf("20261202134220_organization_entitlements.sql")).toBeLessThan(
+      runner.indexOf("20261202144205_free_access_no_organization_cap.sql")
+    );
+    expect(runner.indexOf("20261202144205_free_access_no_organization_cap.sql")).toBeLessThan(
+      runner.indexOf("20261204160000_reject_reactivate_soft_deleted_organization.sql")
+    );
+    expect(runner.indexOf("20261204160000_reject_reactivate_soft_deleted_organization.sql")).toBeLessThan(
+      runner.indexOf("supabase/tests/organization_entitlements.sql")
+    );
   });
 });
 

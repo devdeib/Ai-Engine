@@ -168,3 +168,36 @@ jobs:
             -e PGDATABASE \
             postgres:15 \
             supabase/tests/organization_entitlement_rls/run.sh --confirm-drop-test-schemas
+
+  organization-entitlements:
+    name: Execute organization entitlements on PostgreSQL 15
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: zeus_organization_entitlements_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install PostgreSQL client
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client
+
+      - name: Apply migrations and run SQL integration tests
+        env:
+          PGHOST: localhost
+          PGPORT: "5432"
+          PGUSER: postgres
+          PGPASSWORD: postgres
+          PGDATABASE: zeus_organization_entitlements_test
+        run: bash supabase/tests/organization_entitlements/run.sh
