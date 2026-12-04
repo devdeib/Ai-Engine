@@ -204,6 +204,38 @@ describe("soft-deleted reactivate rejection", () => {
   });
 });
 
+describe("organization entitlements PostgreSQL job", () => {
+  const workflow = readFileSync(
+    resolve(process.cwd(), ".github/workflows/platform-admin-bootstrap-pg15.yml"),
+    "utf8"
+  );
+  const runner = readFileSync(
+    resolve(process.cwd(), "supabase/tests/organization_entitlements/run.sh"),
+    "utf8"
+  );
+
+  it("runs the real entitlement migrations and the SQL suite on PostgreSQL 15", () => {
+    expect(workflow).toContain("organization-entitlements:");
+    expect(workflow).toContain("zeus_organization_entitlements_test");
+    expect(workflow).toContain("supabase/tests/organization_entitlements/run.sh");
+    expect(workflow).toContain("supabase/tests/platform_admin_bootstrap/run.sh");
+    expect(workflow).toContain("supabase/tests/lookup_auth_user_emails/run.sh");
+    expect(workflow).toContain("supabase/tests/lookup_organization_member_counts/run.sh");
+    expect(workflow).toContain("supabase/tests/organization_entitlement_rls/run.sh");
+    expect(runner).toContain("ON_ERROR_STOP=1");
+    expect(runner).toContain("supabase/tests/organization_entitlements.sql");
+    expect(runner.indexOf("20261202134220_organization_entitlements.sql")).toBeLessThan(
+      runner.indexOf("20261202144205_free_access_no_organization_cap.sql")
+    );
+    expect(runner.indexOf("20261202144205_free_access_no_organization_cap.sql")).toBeLessThan(
+      runner.indexOf("20261204160000_reject_reactivate_soft_deleted_organization.sql")
+    );
+    expect(runner.indexOf("20261204160000_reject_reactivate_soft_deleted_organization.sql")).toBeLessThan(
+      runner.indexOf("supabase/tests/organization_entitlements.sql")
+    );
+  });
+});
+
 describe("free access SQL suite documentation", () => {
   it("covers registration switch, unlimited admits, and suspend without quota", () => {
     expect(sqlSuite).toContain("20261202144205_free_access_no_organization_cap");
