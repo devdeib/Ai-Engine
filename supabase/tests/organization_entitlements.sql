@@ -4,6 +4,7 @@
 -- Requires:
 --   20261202134220_organization_entitlements.sql
 --   20261202144205_free_access_no_organization_cap.sql
+--   20261204160000_reject_reactivate_soft_deleted_organization.sql
 --
 -- Assertions RAISE EXCEPTION on failure. One transaction → ROLLBACK.
 -- Does not disable triggers. Does not persist Production changes.
@@ -380,6 +381,84 @@ BEGIN
       AND deleted_at IS DISTINCT FROM v_deleted_at
   ) THEN
     RAISE EXCEPTION 'finalize_signup_quota_loser must not soft-delete organizations';
+  END IF;
+END;
+$$;
+
+-- ---------------------------------------------------------------------------
+-- Soft-deleted organizations cannot be reactivated
+-- ---------------------------------------------------------------------------
+DO $$
+DECLARE
+  v_org_id UUID;
+  v_result JSONB;
+  v_before public.organization_entitlements%ROWTYPE;
+  v_after public.organization_entitlements%ROWTYPE;
+  v_events_before INTEGER;
+  v_events_after INTEGER;
+BEGIN
+  v_org_id := (SELECT org_id FROM _ent_test_orgs WHERE label = 'b');
+
+  v_result := public.mutate_organization_entitlement(
+    v_org_id,
+    'suspend',
+    'platform_admin',
+    NULL,
+    'hold before delete'
+  );
+  IF COALESCE((v_result->>'ok')::boolean, false) IS NOT TRUE THEN
+    RAISE EXCEPTION 'pre-delete suspend failed: %', v_result;
+  END IF;
+
+  UPDATE public.organizations
+  SET deleted_at = NOW()
+  WHERE id = v_org_id;
+
+  SELECT *
+  INTO v_before
+  FROM public.organization_entitlements
+  WHERE organization_id = v_org_id;
+
+  SELECT COUNT(*)::INTEGER
+  INTO v_events_before
+  FROM public.organization_entitlement_events
+  WHERE organization_id = v_org_id;
+
+  v_result := public.mutate_organization_entitlement(
+    v_org_id,
+    'reactivate',
+    'platform_admin',
+    NULL,
+    'should not restore a deleted organization'
+  );
+  IF v_result->'error'->>'code' IS DISTINCT FROM 'ORG_DELETED' THEN
+    RAISE EXCEPTION 'expected ORG_DELETED for soft-deleted reactivate, got %', v_result;
+  END IF;
+
+  SELECT *
+  INTO v_after
+  FROM public.organization_entitlements
+  WHERE organization_id = v_org_id;
+
+  IF v_after.status IS DISTINCT FROM v_before.status
+     OR v_after.access_source IS DISTINCT FROM v_before.access_source
+     OR v_after.expires_at IS DISTINCT FROM v_before.expires_at
+     OR v_after.suspended_at IS DISTINCT FROM v_before.suspended_at
+     OR v_after.suspended_reason IS DISTINCT FROM v_before.suspended_reason
+     OR v_after.reactivated_at IS DISTINCT FROM v_before.reactivated_at
+     OR v_after.updated_at IS DISTINCT FROM v_before.updated_at
+     OR v_after.notes IS DISTINCT FROM v_before.notes
+     OR v_after.granted_by_user_id IS DISTINCT FROM v_before.granted_by_user_id THEN
+    RAISE EXCEPTION 'soft-deleted reactivate changed the entitlement row';
+  END IF;
+
+  SELECT COUNT(*)::INTEGER
+  INTO v_events_after
+  FROM public.organization_entitlement_events
+  WHERE organization_id = v_org_id;
+
+  IF v_events_after IS DISTINCT FROM v_events_before THEN
+    RAISE EXCEPTION 'soft-deleted reactivate wrote an entitlement event';
   END IF;
 END;
 $$;

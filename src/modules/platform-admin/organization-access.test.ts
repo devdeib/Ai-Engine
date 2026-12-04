@@ -468,6 +468,23 @@ describe("organization access mutations", () => {
     expect(revalidatePath).not.toHaveBeenCalled();
   });
 
+  it("accepts a suspend payload with idempotent true", async () => {
+    mockRpc({
+      data: entitlementSuccess({ idempotent: true }),
+      error: null,
+    });
+
+    const result = await suspendOrganizationAccess({
+      organizationId: ORG_ID,
+      reason: "ops hold",
+    });
+
+    expect(result).toMatchObject({
+      ok: true,
+      data: { action: "suspend", status: "suspended", idempotent: true },
+    });
+  });
+
   it("accepts a suspend payload with idempotent false", async () => {
     mockRpc({
       data: entitlementSuccess({ idempotent: false }),
@@ -493,12 +510,32 @@ describe("organization access mutations", () => {
     expect(revalidatePath).toHaveBeenCalledWith("/admin/audit");
   });
 
-  it("accepts a reactivate payload with boolean idempotent true", async () => {
+  it("rejects a reactivate payload with idempotent true", async () => {
     mockRpc({
       data: entitlementSuccess({
         action: "reactivate",
         status: "active",
         idempotent: true,
+      }),
+      error: null,
+    });
+
+    await expect(
+      reactivateOrganizationAccess({
+        organizationId: ORG_ID,
+        reason: "review complete",
+      })
+    ).rejects.toBeInstanceOf(OperationalError);
+
+    expect(revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it("accepts a reactivate payload with idempotent false", async () => {
+    mockRpc({
+      data: entitlementSuccess({
+        action: "reactivate",
+        status: "active",
+        idempotent: false,
       }),
       error: null,
     });
@@ -515,12 +552,30 @@ describe("organization access mutations", () => {
         action: "reactivate",
         status: "active",
         accessSource: "manual_grant",
-        idempotent: true,
+        idempotent: false,
       },
     });
-    expect(revalidatePath).toHaveBeenCalledTimes(2);
     expect(revalidatePath).toHaveBeenCalledWith(`/admin/organizations/${ORG_ID}`);
     expect(revalidatePath).toHaveBeenCalledWith("/admin/audit");
+  });
+
+  it("maps a soft-deleted reactivate rejection without revalidating", async () => {
+    mockRpc(rejection("ORG_DELETED", "reactivate rejected because the organization is soft-deleted"));
+
+    const result = await reactivateOrganizationAccess({
+      organizationId: ORG_ID,
+      reason: "review complete",
+    });
+
+    expect(result).toEqual({
+      ok: false,
+      error: {
+        code: "ORG_DELETED",
+        message: "This organization could not be updated.",
+      },
+    });
+    expect(JSON.stringify(result)).not.toContain("soft-deleted");
+    expect(revalidatePath).not.toHaveBeenCalled();
   });
 
   it("does not revalidate when the RPC payload does not match the request", async () => {

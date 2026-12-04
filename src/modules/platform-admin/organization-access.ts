@@ -266,7 +266,8 @@ function isExpectedSuccess(
     payload.organizationId.toLowerCase() === organizationId.toLowerCase() &&
     STATUSES.has(payload.status as OrganizationEntitlementStatus) &&
     ACCESS_SOURCES.has(payload.accessSource as OrganizationEntitlementAccessSource) &&
-    statusMatchesAction(action, payload.status)
+    statusMatchesAction(action, payload.status) &&
+    idempotentMatchesAction(action, payload.idempotent)
   );
 }
 
@@ -278,6 +279,16 @@ function statusMatchesAction(
     return status === "suspended";
   }
   return status === "active";
+}
+
+function idempotentMatchesAction(
+  action: OrganizationAccessAction,
+  idempotent: boolean
+): boolean {
+  if (action === "reactivate") {
+    return idempotent === false;
+  }
+  return true;
 }
 
 function mapRpcRejection(
