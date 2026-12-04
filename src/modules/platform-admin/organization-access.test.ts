@@ -399,6 +399,130 @@ describe("organization access mutations", () => {
     expect(revalidatePath).not.toHaveBeenCalled();
   });
 
+  function entitlementSuccess(
+    overrides: Record<string, unknown> = {}
+  ): Record<string, unknown> {
+    return {
+      ok: true,
+      organization_id: ORG_ID,
+      action: "suspend",
+      status: "suspended",
+      access_source: "manual_grant",
+      idempotent: false,
+      event_id: EVENT_ID,
+      ...overrides,
+    };
+  }
+
+  const missingIdempotent = entitlementSuccess();
+  delete missingIdempotent.idempotent;
+
+  it.each([
+    ["missing", missingIdempotent],
+    ["null", entitlementSuccess({ idempotent: null })],
+    ["string", entitlementSuccess({ idempotent: "false" })],
+    ["number", entitlementSuccess({ idempotent: 0 })],
+  ])(
+    "rejects a suspend payload whose idempotent value is %s",
+    async (_label, data) => {
+      mockRpc({ data, error: null });
+
+      await expect(
+        suspendOrganizationAccess({ organizationId: ORG_ID, reason: "ops hold" })
+      ).rejects.toBeInstanceOf(OperationalError);
+
+      expect(revalidatePath).not.toHaveBeenCalled();
+    }
+  );
+
+  it("rejects a suspend payload that returns active", async () => {
+    mockRpc({
+      data: entitlementSuccess({ status: "active", idempotent: false }),
+      error: null,
+    });
+
+    await expect(
+      suspendOrganizationAccess({ organizationId: ORG_ID, reason: "ops hold" })
+    ).rejects.toBeInstanceOf(OperationalError);
+
+    expect(revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it("rejects a reactivate payload that returns suspended", async () => {
+    mockRpc({
+      data: entitlementSuccess({
+        action: "reactivate",
+        status: "suspended",
+        idempotent: false,
+      }),
+      error: null,
+    });
+
+    await expect(
+      reactivateOrganizationAccess({
+        organizationId: ORG_ID,
+        reason: "review complete",
+      })
+    ).rejects.toBeInstanceOf(OperationalError);
+
+    expect(revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it("accepts a suspend payload with idempotent false", async () => {
+    mockRpc({
+      data: entitlementSuccess({ idempotent: false }),
+      error: null,
+    });
+
+    const result = await suspendOrganizationAccess({
+      organizationId: ORG_ID,
+      reason: "ops hold",
+    });
+
+    expect(result).toEqual({
+      ok: true,
+      data: {
+        organizationId: ORG_ID,
+        action: "suspend",
+        status: "suspended",
+        accessSource: "manual_grant",
+        idempotent: false,
+      },
+    });
+    expect(revalidatePath).toHaveBeenCalledWith(`/admin/organizations/${ORG_ID}`);
+    expect(revalidatePath).toHaveBeenCalledWith("/admin/audit");
+  });
+
+  it("accepts a reactivate payload with boolean idempotent true", async () => {
+    mockRpc({
+      data: entitlementSuccess({
+        action: "reactivate",
+        status: "active",
+        idempotent: true,
+      }),
+      error: null,
+    });
+
+    const result = await reactivateOrganizationAccess({
+      organizationId: ORG_ID,
+      reason: "review complete",
+    });
+
+    expect(result).toEqual({
+      ok: true,
+      data: {
+        organizationId: ORG_ID,
+        action: "reactivate",
+        status: "active",
+        accessSource: "manual_grant",
+        idempotent: true,
+      },
+    });
+    expect(revalidatePath).toHaveBeenCalledTimes(2);
+    expect(revalidatePath).toHaveBeenCalledWith(`/admin/organizations/${ORG_ID}`);
+    expect(revalidatePath).toHaveBeenCalledWith("/admin/audit");
+  });
+
   it("does not revalidate when the RPC payload does not match the request", async () => {
     mockRpc({
       data: {

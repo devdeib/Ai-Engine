@@ -224,7 +224,8 @@ function readRpcPayload(data: unknown): RpcSuccess | RpcFailure | null {
       typeof record.organization_id !== "string" ||
       typeof record.action !== "string" ||
       typeof record.status !== "string" ||
-      typeof record.access_source !== "string"
+      typeof record.access_source !== "string" ||
+      typeof record.idempotent !== "boolean"
     ) {
       return null;
     }
@@ -234,7 +235,7 @@ function readRpcPayload(data: unknown): RpcSuccess | RpcFailure | null {
       action: record.action,
       status: record.status,
       accessSource: record.access_source,
-      idempotent: record.idempotent === true,
+      idempotent: record.idempotent,
     };
   }
 
@@ -264,8 +265,19 @@ function isExpectedSuccess(
     payload.action === action &&
     payload.organizationId.toLowerCase() === organizationId.toLowerCase() &&
     STATUSES.has(payload.status as OrganizationEntitlementStatus) &&
-    ACCESS_SOURCES.has(payload.accessSource as OrganizationEntitlementAccessSource)
+    ACCESS_SOURCES.has(payload.accessSource as OrganizationEntitlementAccessSource) &&
+    statusMatchesAction(action, payload.status)
   );
+}
+
+function statusMatchesAction(
+  action: OrganizationAccessAction,
+  status: string
+): boolean {
+  if (action === "suspend") {
+    return status === "suspended";
+  }
+  return status === "active";
 }
 
 function mapRpcRejection(
