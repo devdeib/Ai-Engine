@@ -21,7 +21,7 @@ TEST_DIR="${ROOT}/supabase/tests/organization_entitlements"
 MIGRATIONS=(
   "${ROOT}/supabase/migrations/20261202134220_organization_entitlements.sql"
   "${ROOT}/supabase/migrations/20261202144205_free_access_no_organization_cap.sql"
-  "${ROOT}/supabase/migrations/20261204160000_reject_reactivate_soft_deleted_organization.sql"
+  "${ROOT}/supabase/migrations/20261204141118_reject_reactivate_soft_deleted_organization.sql"
 )
 SUITE="${ROOT}/supabase/tests/organization_entitlements.sql"
 
