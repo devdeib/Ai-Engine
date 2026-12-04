@@ -23,7 +23,7 @@ const sqlSuite = readFileSync(
 const rejectDeletedMigration = readFileSync(
   resolve(
     process.cwd(),
-    "supabase/migrations/20261204160000_reject_reactivate_soft_deleted_organization.sql"
+    "supabase/migrations/20261204141118_reject_reactivate_soft_deleted_organization.sql"
   ),
   "utf8"
 );
@@ -228,9 +228,9 @@ describe("organization entitlements PostgreSQL job", () => {
       runner.indexOf("20261202144205_free_access_no_organization_cap.sql")
     );
     expect(runner.indexOf("20261202144205_free_access_no_organization_cap.sql")).toBeLessThan(
-      runner.indexOf("20261204160000_reject_reactivate_soft_deleted_organization.sql")
+      runner.indexOf("20261204141118_reject_reactivate_soft_deleted_organization.sql")
     );
-    expect(runner.indexOf("20261204160000_reject_reactivate_soft_deleted_organization.sql")).toBeLessThan(
+    expect(runner.indexOf("20261204141118_reject_reactivate_soft_deleted_organization.sql")).toBeLessThan(
       runner.indexOf("supabase/tests/organization_entitlements.sql")
     );
   });
