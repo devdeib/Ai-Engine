@@ -223,16 +223,20 @@ export function OrganizationDetailsView({
           ) : (
             <p className="text-muted-foreground">No entitlement record is stored for this company.</p>
           )}
-          <OrganizationAccessControls
-            organizationId={organizationId}
-            status={details.entitlement?.status ?? "unknown"}
-            accessSource={details.entitlement?.accessSource ?? null}
-          />
-          <OrganizationLifecycleControls
-            organizationId={organizationId}
-            status={details.entitlement?.status ?? "unknown"}
-            accessSource={details.entitlement?.accessSource ?? null}
-          />
+          {details.deleted ? null : (
+            <>
+              <OrganizationAccessControls
+                organizationId={organizationId}
+                status={details.entitlement?.status ?? "unknown"}
+                accessSource={details.entitlement?.accessSource ?? null}
+              />
+              <OrganizationLifecycleControls
+                organizationId={organizationId}
+                status={details.entitlement?.status ?? "unknown"}
+                accessSource={details.entitlement?.accessSource ?? null}
+              />
+            </>
+          )}
         </CardContent>
       </Card>
 

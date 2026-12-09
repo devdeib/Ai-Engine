@@ -66,7 +66,7 @@ const details: PlatformOrganizationDetails = {
   description: "Coastal homes",
   createdAt: "2026-12-01T00:00:00.000Z",
   updatedAt: "2026-12-03T00:00:00.000Z",
-  deleted: true,
+  deleted: false,
   members: [
     {
       displayName: "Ada Lovelace",
@@ -153,7 +153,7 @@ describe("organization details page", () => {
       "href",
       "/admin/organizations"
     );
-    expect(screen.getByText("Deleted")).toBeInTheDocument();
+    expect(screen.queryByText("Deleted")).not.toBeInTheDocument();
     expect(screen.getByText("Ada Lovelace")).toBeInTheDocument();
     expect(screen.getByText("Name unavailable")).toBeInTheDocument();
     expect(screen.getByText("Email unavailable")).toBeInTheDocument();
@@ -172,6 +172,32 @@ describe("organization details page", () => {
       screen.queryByText(/Granting access does not remove the suspension/i)
     ).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /suspend|delete|save|invite|billing/i })).not.toBeInTheDocument();
+  });
+
+  it("hides grant, revoke, suspend, and reactivate controls for a deleted organization", async () => {
+    getPlatformOrganizationDetails.mockResolvedValue({
+      status: "ok",
+      details: { ...details, deleted: true },
+    });
+
+    render(
+      await AdminOrganizationDetailsPage({
+        params: Promise.resolve({ organizationId: ORG_ID }),
+      })
+    );
+
+    expect(screen.getByText("Deleted")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Northwind Realty" })).toBeInTheDocument();
+    expect(screen.getByText("Ada Lovelace")).toBeInTheDocument();
+    expect(screen.getByText("suspend")).toBeInTheDocument();
+    expect(screen.getAllByText("Billing review").length).toBeGreaterThan(0);
+    expect(screen.queryByRole("button", { name: "Grant access" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Revoke access" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Suspend organization" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Reactivate organization" })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Reason")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Suspension reason")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Reactivation reason")).not.toBeInTheDocument();
   });
 
   it("shows grant access when the source is not free access", async () => {
