@@ -14,6 +14,9 @@ function isProductionLikeRuntime(): boolean {
 export function createAiProvider(): AiProvider {
   const configured = process.env.AI_PROVIDER?.trim().toLowerCase();
   if (configured === "mock") {
+    if (isProductionLikeRuntime()) {
+      throw new AiProviderError("AI provider is not configured.");
+    }
     return new MockAiProvider();
   }
   if (configured === "openai" || process.env.OPENAI_API_KEY) {
