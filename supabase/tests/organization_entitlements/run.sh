@@ -45,7 +45,16 @@ for migration in "${MIGRATIONS[@]}"; do
   "${PSQL[@]}" -f "$migration"
 done
 
+echo "Applying tenant access prerequisite"
+"${PSQL[@]}" -f "${TEST_DIR}/tenant-access-prerequisite.sql"
+
+echo "Applying organization entitlement RLS policies"
+"${PSQL[@]}" -f "${ROOT}/supabase/migrations/20261203131726_organization_entitlement_rls.sql"
+
 echo "Running organization entitlements SQL suite"
 "${PSQL[@]}" -f "$SUITE"
+
+echo "Running organization entitlement lifecycle"
+"${PSQL[@]}" -f "${TEST_DIR}/lifecycle.sql"
 
 echo "PostgreSQL organization entitlements integration passed"
