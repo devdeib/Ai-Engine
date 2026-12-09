@@ -233,6 +233,21 @@ describe("organization entitlements PostgreSQL job", () => {
     expect(runner.indexOf("20261204141118_reject_reactivate_soft_deleted_organization.sql")).toBeLessThan(
       runner.indexOf("supabase/tests/organization_entitlements.sql")
     );
+    expect(runner.indexOf("Applying tenant access prerequisite")).toBeGreaterThan(
+      runner.indexOf("20261204141118_reject_reactivate_soft_deleted_organization.sql")
+    );
+    expect(runner.indexOf("Applying organization entitlement RLS policies")).toBeGreaterThan(
+      runner.indexOf("Applying tenant access prerequisite")
+    );
+    expect(runner.indexOf("Running organization entitlements SQL suite")).toBeGreaterThan(
+      runner.indexOf("Applying organization entitlement RLS policies")
+    );
+    expect(runner.indexOf("Running organization entitlement lifecycle")).toBeGreaterThan(
+      runner.indexOf("Running organization entitlements SQL suite")
+    );
+    expect(runner).toContain("tenant-access-prerequisite.sql");
+    expect(runner).toContain("20261203131726_organization_entitlement_rls.sql");
+    expect(runner).toContain("lifecycle.sql");
   });
 });
 
