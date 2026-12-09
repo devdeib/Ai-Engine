@@ -12,6 +12,7 @@ import type {
   PlatformOrganizationMember,
 } from "@/modules/platform-admin/organization-details";
 import type { PlatformOrganizationEntitlementStatus } from "@/modules/platform-admin/organizations";
+import { OrganizationAccessControls } from "@/components/admin/organization-access-controls";
 import { cn, formatDate, formatDateTime } from "@/lib/utils";
 
 const STATUS_LABEL: Record<PlatformOrganizationEntitlementStatus, string> = {
@@ -53,8 +54,10 @@ const ACTOR_LABEL: Record<string, string> = {
 };
 
 export function OrganizationDetailsView({
+  organizationId,
   details,
 }: {
+  organizationId: string;
   details: PlatformOrganizationDetails;
 }) {
   const status = details.entitlement?.status ?? "unknown";
@@ -171,7 +174,7 @@ export function OrganizationDetailsView({
         <CardHeader>
           <CardTitle className="text-base">Account and access</CardTitle>
           <CardDescription>
-            Entitlement state for this company. This page does not change access.
+            Entitlement state for this company.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -219,6 +222,11 @@ export function OrganizationDetailsView({
           ) : (
             <p className="text-muted-foreground">No entitlement record is stored for this company.</p>
           )}
+          <OrganizationAccessControls
+            organizationId={organizationId}
+            status={details.entitlement?.status ?? "unknown"}
+            accessSource={details.entitlement?.accessSource ?? null}
+          />
         </CardContent>
       </Card>
 

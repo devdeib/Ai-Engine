@@ -1,13 +1,17 @@
-import { render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthenticationError } from "@/lib/errors";
 import type { PlatformOrganizationDetails } from "@/modules/platform-admin/organization-details";
 
-const { redirectMock } = vi.hoisted(() => ({
-  redirectMock: vi.fn((url: string) => {
-    throw new Error(`REDIRECT:${url}`);
-  }),
-}));
+const { redirectMock, refreshMock, grantOrganizationAccess, revokeOrganizationAccess } =
+  vi.hoisted(() => ({
+    redirectMock: vi.fn((url: string) => {
+      throw new Error(`REDIRECT:${url}`);
+    }),
+    refreshMock: vi.fn(),
+    grantOrganizationAccess: vi.fn(),
+    revokeOrganizationAccess: vi.fn(),
+  }));
 const requirePlatformAdmin = vi.fn();
 const getPlatformOrganizationDetails = vi.fn();
 
@@ -15,6 +19,12 @@ vi.mock("next/navigation", () => ({
   redirect: (url: string) => redirectMock(url),
   usePathname: () =>
     "/admin/organizations/aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+  useRouter: () => ({ refresh: refreshMock }),
+}));
+
+vi.mock("@/modules/platform-admin/organization-access", () => ({
+  grantOrganizationAccess: (...args: unknown[]) => grantOrganizationAccess(...args),
+  revokeOrganizationAccess: (...args: unknown[]) => revokeOrganizationAccess(...args),
 }));
 
 vi.mock("@/modules/platform-admin/require-platform-admin", () => ({
@@ -109,6 +119,9 @@ describe("organization details page", () => {
       email: "admin@example.com",
       displayName: "Platform Admin",
     });
+    grantOrganizationAccess.mockReset();
+    revokeOrganizationAccess.mockReset();
+    refreshMock.mockReset();
     getPlatformOrganizationDetails.mockResolvedValue({
       status: "ok",
       details,
@@ -138,7 +151,227 @@ describe("organization details page", () => {
     expect(screen.getByText("suspend")).toBeInTheDocument();
     expect(screen.getByText("Platform admin")).toBeInTheDocument();
     expect(document.body.textContent).not.toContain(USER_ID);
-    expect(screen.queryByRole("button", { name: /suspend|delete|save/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Revoke access" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Grant access" })).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/Granting access does not remove the suspension/i)
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /suspend|delete|save|invite|billing/i })).not.toBeInTheDocument();
+  });
+
+  it("shows grant access when the source is not free access", async () => {
+    getPlatformOrganizationDetails.mockResolvedValue({
+      status: "ok",
+      details: {
+        ...details,
+        entitlement: {
+          ...details.entitlement,
+          status: "suspended",
+          accessSource: "none",
+        },
+      },
+    });
+
+    render(
+      await AdminOrganizationDetailsPage({
+        params: Promise.resolve({ organizationId: ORG_ID }),
+      })
+    );
+
+    expect(screen.getByRole("button", { name: "Grant access" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Revoke access" })).not.toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Granting access does not remove the suspension. Reactivation remains a separate operation."
+      )
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /invite|billing|member/i })).not.toBeInTheDocument();
+  });
+
+  it("requires a reason before granting access", async () => {
+    getPlatformOrganizationDetails.mockResolvedValue({
+      status: "ok",
+      details: {
+        ...details,
+        entitlement: {
+          ...details.entitlement,
+          status: "pending",
+          accessSource: "none",
+        },
+      },
+    });
+    render(
+      await AdminOrganizationDetailsPage({
+        params: Promise.resolve({ organizationId: ORG_ID }),
+      })
+    );
+
+    const reason = screen.getByLabelText("Reason");
+    expect(reason).toBeRequired();
+    fireEvent.submit(reason.closest("form")!);
+
+    expect(screen.getByText("A reason is required.")).toBeInTheDocument();
+    expect(grantOrganizationAccess).not.toHaveBeenCalled();
+    expect(revokeOrganizationAccess).not.toHaveBeenCalled();
+  });
+
+  function pendingGrantDetails() {
+    getPlatformOrganizationDetails.mockResolvedValue({
+      status: "ok",
+      details: {
+        ...details,
+        entitlement: {
+          ...details.entitlement,
+          status: "pending",
+          accessSource: "none",
+        },
+      },
+    });
+  }
+
+  it("shows success and refreshes after a valid grant", async () => {
+    pendingGrantDetails();
+    grantOrganizationAccess.mockResolvedValue({
+      ok: true,
+      data: {
+        organizationId: ORG_ID,
+        action: "grant_manual",
+        status: "active",
+        accessSource: "manual_grant",
+        idempotent: false,
+      },
+    });
+
+    render(
+      await AdminOrganizationDetailsPage({
+        params: Promise.resolve({ organizationId: ORG_ID }),
+      })
+    );
+
+    fireEvent.change(screen.getByLabelText("Reason"), {
+      target: { value: "  restore free access  " },
+    });
+    fireEvent.submit(screen.getByLabelText("Reason").closest("form")!);
+
+    expect(await screen.findByText("Free access granted.")).toBeInTheDocument();
+    expect(grantOrganizationAccess).toHaveBeenCalledWith({
+      organizationId: ORG_ID,
+      reason: "restore free access",
+    });
+    expect(refreshMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not refresh after a rejected grant", async () => {
+    pendingGrantDetails();
+    grantOrganizationAccess.mockResolvedValue({
+      ok: false,
+      error: {
+        code: "ORG_DELETED",
+        message: "This organization could not be updated.",
+      },
+    });
+
+    render(
+      await AdminOrganizationDetailsPage({
+        params: Promise.resolve({ organizationId: ORG_ID }),
+      })
+    );
+
+    fireEvent.change(screen.getByLabelText("Reason"), {
+      target: { value: "restore free access" },
+    });
+    fireEvent.submit(screen.getByLabelText("Reason").closest("form")!);
+
+    expect(
+      await screen.findByText("This organization could not be updated.")
+    ).toBeInTheDocument();
+    expect(refreshMock).not.toHaveBeenCalled();
+  });
+
+  it("disables the submit button while a grant is pending", async () => {
+    pendingGrantDetails();
+    let release: (value: unknown) => void = () => undefined;
+    grantOrganizationAccess.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        })
+    );
+
+    render(
+      await AdminOrganizationDetailsPage({
+        params: Promise.resolve({ organizationId: ORG_ID }),
+      })
+    );
+
+    fireEvent.change(screen.getByLabelText("Reason"), {
+      target: { value: "restore free access" },
+    });
+    fireEvent.submit(screen.getByLabelText("Reason").closest("form")!);
+
+    const pendingButton = await screen.findByRole("button", {
+      name: "Granting access...",
+    });
+    expect(pendingButton).toBeDisabled();
+    fireEvent.submit(screen.getByLabelText("Reason").closest("form")!);
+    expect(grantOrganizationAccess).toHaveBeenCalledTimes(1);
+
+    release({
+      ok: true,
+      data: {
+        organizationId: ORG_ID,
+        action: "grant_manual",
+        status: "active",
+        accessSource: "manual_grant",
+        idempotent: false,
+      },
+    });
+    expect(await screen.findByText("Free access granted.")).toBeInTheDocument();
+  });
+
+  it("ignores a second submit before the pending state renders", async () => {
+    pendingGrantDetails();
+    let release: (value: unknown) => void = () => undefined;
+    grantOrganizationAccess.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        })
+    );
+
+    render(
+      await AdminOrganizationDetailsPage({
+        params: Promise.resolve({ organizationId: ORG_ID }),
+      })
+    );
+
+    const form = screen.getByLabelText("Reason").closest("form")!;
+    fireEvent.change(screen.getByLabelText("Reason"), {
+      target: { value: "restore free access" },
+    });
+    await act(async () => {
+      form.dispatchEvent(
+        new Event("submit", { bubbles: true, cancelable: true })
+      );
+      form.dispatchEvent(
+        new Event("submit", { bubbles: true, cancelable: true })
+      );
+    });
+
+    expect(grantOrganizationAccess).toHaveBeenCalledTimes(1);
+
+    release({
+      ok: true,
+      data: {
+        organizationId: ORG_ID,
+        action: "grant_manual",
+        status: "active",
+        accessSource: "manual_grant",
+        idempotent: false,
+      },
+    });
+    expect(await screen.findByText("Free access granted.")).toBeInTheDocument();
+    expect(refreshMock).toHaveBeenCalledTimes(1);
   });
 
   it("shows a not-found state without loading a missing record's fields", async () => {
