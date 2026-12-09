@@ -87,6 +87,15 @@ describe("createAiProvider", () => {
     expectProviderConfigError(() => createAiProvider());
   });
 
+  it("throws when AI_PROVIDER=mock and NODE_ENV=production with VERCEL_ENV unset", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    delete process.env.VERCEL_ENV;
+    process.env.AI_PROVIDER = "mock";
+    delete process.env.OPENAI_API_KEY;
+    const { createAiProvider } = await import("@/modules/ai/providers/index");
+    expectProviderConfigError(() => createAiProvider());
+  });
+
   it("fails closed on Vercel preview when OpenAI is not configured", async () => {
     process.env.VERCEL_ENV = "preview";
     delete process.env.AI_PROVIDER;
