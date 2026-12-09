@@ -64,7 +64,11 @@ const organizationAccessInputSchema = z.object({
 type MutateOrganizationEntitlementArgs =
   Database["public"]["Functions"]["mutate_organization_entitlement"]["Args"];
 
-export type OrganizationAccessAction = "suspend" | "reactivate";
+export type OrganizationAccessAction =
+  | "suspend"
+  | "reactivate"
+  | "grant_manual"
+  | "revoke_grant";
 
 export interface OrganizationAccessSuccess {
   organizationId: string;
@@ -103,6 +107,18 @@ export async function reactivateOrganizationAccess(
   input: unknown
 ): Promise<OrganizationAccessMutationResult> {
   return mutateOrganizationAccess("reactivate", input);
+}
+
+export async function grantOrganizationAccess(
+  input: unknown
+): Promise<OrganizationAccessMutationResult> {
+  return mutateOrganizationAccess("grant_manual", input);
+}
+
+export async function revokeOrganizationAccess(
+  input: unknown
+): Promise<OrganizationAccessMutationResult> {
+  return mutateOrganizationAccess("revoke_grant", input);
 }
 
 async function mutateOrganizationAccess(
@@ -267,6 +283,7 @@ function isExpectedSuccess(
     STATUSES.has(payload.status as OrganizationEntitlementStatus) &&
     ACCESS_SOURCES.has(payload.accessSource as OrganizationEntitlementAccessSource) &&
     statusMatchesAction(action, payload.status) &&
+    sourceMatchesAction(action, payload.accessSource) &&
     idempotentMatchesAction(action, payload.idempotent)
   );
 }
@@ -278,14 +295,33 @@ function statusMatchesAction(
   if (action === "suspend") {
     return status === "suspended";
   }
+  if (action === "grant_manual") {
+    return status === "active" || status === "suspended";
+  }
+  if (action === "revoke_grant") {
+    return status === "pending" || status === "suspended" || status === "expired";
+  }
   return status === "active";
+}
+
+function sourceMatchesAction(
+  action: OrganizationAccessAction,
+  accessSource: string
+): boolean {
+  if (action === "grant_manual") {
+    return accessSource === "manual_grant";
+  }
+  if (action === "revoke_grant") {
+    return accessSource === "none";
+  }
+  return true;
 }
 
 function idempotentMatchesAction(
   action: OrganizationAccessAction,
   idempotent: boolean
 ): boolean {
-  if (action === "reactivate") {
+  if (action === "reactivate" || action === "revoke_grant") {
     return idempotent === false;
   }
   return true;
@@ -313,6 +349,12 @@ function mapRpcRejection(
       return {
         code: "INVALID_STATE",
         message: "This organization cannot be reactivated from its current status.",
+      };
+    }
+    if (rpcMessage === "revoke_grant requires manual_grant/trial/paid source") {
+      return {
+        code: "INVALID_STATE",
+        message: "This organization does not have free access that can be revoked.",
       };
     }
     return {

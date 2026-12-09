@@ -30,5 +30,10 @@ export default async function AdminOrganizationDetailsPage({
     return <OrganizationDetailsUnavailable title="Organization not found" />;
   }
 
-  return <OrganizationDetailsView details={result.details} />;
+  return (
+    <OrganizationDetailsView
+      organizationId={organizationId}
+      details={result.details}
+    />
+  );
 }

@@ -36,7 +36,9 @@ vi.mock("@/lib/logger", () => ({
 }));
 
 import {
+  grantOrganizationAccess,
   reactivateOrganizationAccess,
+  revokeOrganizationAccess,
   suspendOrganizationAccess,
 } from "@/modules/platform-admin/organization-access";
 
@@ -578,6 +580,327 @@ describe("organization access mutations", () => {
     expect(revalidatePath).not.toHaveBeenCalled();
   });
 
+  it("grants pending access as active free access", async () => {
+    const admin = mockRpc({
+      data: entitlementSuccess({
+        action: "grant_manual",
+        status: "active",
+        access_source: "manual_grant",
+        idempotent: false,
+      }),
+      error: null,
+    });
+
+    const result = await grantOrganizationAccess({
+      organizationId: ORG_ID,
+      reason: "  restore free access  ",
+      actorUserId: OTHER_ID,
+      p_actor_type: "signup",
+    });
+
+    expect(result).toEqual({
+      ok: true,
+      data: {
+        organizationId: ORG_ID,
+        action: "grant_manual",
+        status: "active",
+        accessSource: "manual_grant",
+        idempotent: false,
+      },
+    });
+    expect(admin.rpc).toHaveBeenCalledTimes(1);
+    expect(admin.rpc).toHaveBeenCalledWith("mutate_organization_entitlement", {
+      p_organization_id: ORG_ID,
+      p_action: "grant_manual",
+      p_actor_type: "platform_admin",
+      p_actor_user_id: ADMIN_ID,
+      p_reason: "restore free access",
+    });
+    expect(revalidatePath).toHaveBeenCalledWith(`/admin/organizations/${ORG_ID}`);
+    expect(revalidatePath).toHaveBeenCalledWith("/admin/audit");
+  });
+
+  it("grants a suspended organization without clearing the suspension", async () => {
+    mockRpc({
+      data: entitlementSuccess({
+        action: "grant_manual",
+        status: "suspended",
+        access_source: "manual_grant",
+        idempotent: false,
+      }),
+      error: null,
+    });
+
+    const result = await grantOrganizationAccess({
+      organizationId: ORG_ID,
+      reason: "record free access",
+    });
+
+    expect(result).toMatchObject({
+      ok: true,
+      data: { status: "suspended", accessSource: "manual_grant", idempotent: false },
+    });
+  });
+
+  it("accepts an idempotent grant of active free access", async () => {
+    mockRpc({
+      data: entitlementSuccess({
+        action: "grant_manual",
+        status: "active",
+        access_source: "manual_grant",
+        idempotent: true,
+      }),
+      error: null,
+    });
+
+    const result = await grantOrganizationAccess({
+      organizationId: ORG_ID,
+      reason: "already granted",
+    });
+
+    expect(result).toMatchObject({
+      ok: true,
+      data: { action: "grant_manual", idempotent: true },
+    });
+  });
+
+  it("maps a soft-deleted grant rejection without revalidating", async () => {
+    const admin = mockRpc(
+      rejection("ORG_DELETED", "access grant rejected because the organization is soft-deleted")
+    );
+
+    const result = await grantOrganizationAccess({
+      organizationId: ORG_ID,
+      reason: "restore free access",
+    });
+
+    expect(result).toEqual({
+      ok: false,
+      error: {
+        code: "ORG_DELETED",
+        message: "This organization could not be updated.",
+      },
+    });
+    expect(admin.rpc).toHaveBeenCalledTimes(1);
+    expect(revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["status", { status: "expired" }],
+    ["source", { access_source: "pilot_free" }],
+    ["organization", { organization_id: OTHER_ID }],
+    ["idempotent", { idempotent: "true" }],
+  ])("rejects a grant payload with an invalid %s", async (_label, override) => {
+    mockRpc({
+      data: entitlementSuccess({
+        action: "grant_manual",
+        status: "active",
+        access_source: "manual_grant",
+        idempotent: false,
+        ...override,
+      }),
+      error: null,
+    });
+
+    await expect(
+      grantOrganizationAccess({ organizationId: ORG_ID, reason: "restore free access" })
+    ).rejects.toBeInstanceOf(OperationalError);
+    expect(revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it("revokes active free access to pending with no access", async () => {
+    const admin = mockRpc({
+      data: entitlementSuccess({
+        action: "revoke_grant",
+        status: "pending",
+        access_source: "none",
+        idempotent: false,
+      }),
+      error: null,
+    });
+
+    const result = await revokeOrganizationAccess({
+      organizationId: ORG_ID,
+      reason: "  end free access  ",
+      actorUserId: OTHER_ID,
+    });
+
+    expect(result).toEqual({
+      ok: true,
+      data: {
+        organizationId: ORG_ID,
+        action: "revoke_grant",
+        status: "pending",
+        accessSource: "none",
+        idempotent: false,
+      },
+    });
+    expect(admin.rpc).toHaveBeenCalledWith("mutate_organization_entitlement", {
+      p_organization_id: ORG_ID,
+      p_action: "revoke_grant",
+      p_actor_type: "platform_admin",
+      p_actor_user_id: ADMIN_ID,
+      p_reason: "end free access",
+    });
+    expect(revalidatePath).toHaveBeenCalledWith(`/admin/organizations/${ORG_ID}`);
+    expect(revalidatePath).toHaveBeenCalledWith("/admin/audit");
+  });
+
+  it("revokes a suspended grant without changing the suspension", async () => {
+    mockRpc({
+      data: entitlementSuccess({
+        action: "revoke_grant",
+        status: "suspended",
+        access_source: "none",
+        idempotent: false,
+      }),
+      error: null,
+    });
+
+    const result = await revokeOrganizationAccess({
+      organizationId: ORG_ID,
+      reason: "end free access",
+    });
+
+    expect(result).toMatchObject({
+      ok: true,
+      data: { status: "suspended", accessSource: "none", idempotent: false },
+    });
+  });
+
+  it.each([
+    {
+      source: "pilot_free",
+      rpcMessage: "revoke_grant requires manual_grant/trial/paid source",
+    },
+    {
+      source: "none",
+      rpcMessage: "revoke_grant requires manual_grant/trial/paid source",
+    },
+  ])(
+    "maps a revoke rejection for source $source",
+    async ({ source, rpcMessage }) => {
+      const admin = mockRpc({
+        data: {
+          ok: false,
+          error: {
+            code: "REJECT",
+            message: rpcMessage,
+            details: { access_source: source },
+          },
+        },
+        error: null,
+      });
+
+      const result = await revokeOrganizationAccess({
+        organizationId: ORG_ID,
+        reason: "end free access",
+      });
+
+      expect(result).toEqual({
+        ok: false,
+        error: {
+          code: "INVALID_STATE",
+          message: "This organization does not have free access that can be revoked.",
+        },
+      });
+      expect(JSON.stringify(result)).not.toContain(rpcMessage);
+      expect(JSON.stringify(result)).not.toContain(source);
+      expect(admin.rpc).toHaveBeenCalledTimes(1);
+      expect(admin.rpc).toHaveBeenCalledWith(
+        "mutate_organization_entitlement",
+        expect.objectContaining({ p_action: "revoke_grant" })
+      );
+      expect(JSON.stringify(admin.rpc.mock.calls)).not.toContain("revoke_pilot");
+      expect(revalidatePath).not.toHaveBeenCalled();
+    }
+  );
+
+  it("rejects a revoke payload with idempotent true", async () => {
+    mockRpc({
+      data: entitlementSuccess({
+        action: "revoke_grant",
+        status: "pending",
+        access_source: "none",
+        idempotent: true,
+      }),
+      error: null,
+    });
+
+    await expect(
+      revokeOrganizationAccess({ organizationId: ORG_ID, reason: "end free access" })
+    ).rejects.toBeInstanceOf(OperationalError);
+    expect(revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["status", { status: "active" }],
+    ["source", { access_source: "manual_grant" }],
+    ["organization", { organization_id: OTHER_ID }],
+  ])("rejects a revoke payload with an invalid %s", async (_label, override) => {
+    mockRpc({
+      data: entitlementSuccess({
+        action: "revoke_grant",
+        status: "pending",
+        access_source: "none",
+        idempotent: false,
+        ...override,
+      }),
+      error: null,
+    });
+
+    await expect(
+      revokeOrganizationAccess({ organizationId: ORG_ID, reason: "end free access" })
+    ).rejects.toBeInstanceOf(OperationalError);
+    expect(revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it.each(["", "   ", "\n\t"])(
+    "rejects a blank grant or revoke reason before the RPC (%j)",
+    async (reason) => {
+      const admin = mockRpc({ data: null, error: null });
+
+      await expect(
+        grantOrganizationAccess({ organizationId: ORG_ID, reason })
+      ).rejects.toBeInstanceOf(ValidationError);
+      await expect(
+        revokeOrganizationAccess({ organizationId: ORG_ID, reason })
+      ).rejects.toBeInstanceOf(ValidationError);
+
+      expect(createAdminClient).not.toHaveBeenCalled();
+      expect(admin.rpc).not.toHaveBeenCalled();
+      expect(revalidatePath).not.toHaveBeenCalled();
+    }
+  );
+
+  it("rejects a grant reason longer than 500 characters before the RPC", async () => {
+    const admin = mockRpc({ data: null, error: null });
+
+    await expect(
+      grantOrganizationAccess({ organizationId: ORG_ID, reason: "a".repeat(501) })
+    ).rejects.toBeInstanceOf(ValidationError);
+    expect(createAdminClient).not.toHaveBeenCalled();
+    expect(admin.rpc).not.toHaveBeenCalled();
+  });
+
+  it("does not create an admin client for grant without a session", async () => {
+    requirePlatformAdmin.mockRejectedValue(new AuthenticationError());
+
+    await expect(
+      grantOrganizationAccess({ organizationId: ORG_ID, reason: "restore free access" })
+    ).rejects.toBeInstanceOf(AuthenticationError);
+    expect(createAdminClient).not.toHaveBeenCalled();
+  });
+
+  it("does not create an admin client for revoke by a non-admin", async () => {
+    requirePlatformAdmin.mockRejectedValue(new AuthorizationError());
+
+    await expect(
+      revokeOrganizationAccess({ organizationId: ORG_ID, reason: "end free access" })
+    ).rejects.toBeInstanceOf(AuthorizationError);
+    expect(createAdminClient).not.toHaveBeenCalled();
+  });
+
   it("does not revalidate when the RPC payload does not match the request", async () => {
     mockRpc({
       data: {
@@ -600,7 +923,7 @@ describe("organization access mutations", () => {
 });
 
 describe("organization access module boundaries", () => {
-  it("authorizes before the admin client and only suspends or reactivates", () => {
+  it("authorizes before the admin client and does not call revoke_pilot", () => {
     const source = readFileSync(
       resolve(process.cwd(), "src/modules/platform-admin/organization-access.ts"),
       "utf8"
@@ -612,8 +935,8 @@ describe("organization access module boundaries", () => {
     expect(source).toContain('p_actor_type: "platform_admin"');
     expect(source).toContain("mutate_organization_entitlement");
     expect(source).toContain('revalidatePath("/admin/audit")');
-    expect(source).not.toContain("grant_manual");
-    expect(source).not.toContain("revoke_grant");
+    expect(source).toContain("grant_manual");
+    expect(source).toContain("revoke_grant");
     expect(source).not.toContain("revoke_pilot");
     expect(source).not.toContain(".insert(");
     expect(source).not.toContain(".update(");
