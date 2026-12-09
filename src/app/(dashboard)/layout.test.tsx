@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { OperationalError, TenantAccessError } from "@/lib/errors";
+import { OperationalError } from "@/lib/errors";
 import type { OrganizationWithRole } from "@/lib/db/types";
 
 const redirectMock = vi.fn();
 const getCurrentProfile = vi.fn();
 const getUserOrganizations = vi.fn();
-const getCurrentOrganization = vi.fn();
+const getOrganizationResolution = vi.fn();
 const isCurrentUserPlatformAdmin = vi.fn();
 
 vi.mock("next/navigation", () => ({
@@ -33,15 +33,11 @@ vi.mock("@/lib/supabase/server", () => ({
 vi.mock("@/modules/auth/queries", () => ({
   getCurrentProfile: () => getCurrentProfile(),
   getUserOrganizations: () => getUserOrganizations(),
-  getCurrentOrganization: (...args: unknown[]) => getCurrentOrganization(...args),
+  getOrganizationResolution: (...args: unknown[]) => getOrganizationResolution(...args),
 }));
 
 vi.mock("@/modules/platform-admin/dashboard-shortcut", () => ({
   isCurrentUserPlatformAdmin: () => isCurrentUserPlatformAdmin(),
-}));
-
-vi.mock("@/modules/entitlements/enforce", () => ({
-  assertOrganizationEntitlement: vi.fn(async () => undefined),
 }));
 
 vi.mock("@/modules/auth/actions", () => ({
@@ -53,7 +49,6 @@ vi.mock("@/modules/organizations/actions", () => ({
 }));
 
 import { render, screen } from "@testing-library/react";
-import { assertOrganizationEntitlement } from "@/modules/entitlements/enforce";
 import DashboardLayout from "@/app/(dashboard)/layout";
 
 const profile = {
@@ -84,8 +79,11 @@ describe("dashboard layout platform shortcut", () => {
     vi.clearAllMocks();
     getCurrentProfile.mockResolvedValue(profile);
     getUserOrganizations.mockResolvedValue([]);
-    getCurrentOrganization.mockResolvedValue(null);
-    vi.mocked(assertOrganizationEntitlement).mockResolvedValue(undefined);
+    getOrganizationResolution.mockResolvedValue({
+      current: null,
+      accessible: [],
+      accessDenied: false,
+    });
   });
 
   it("passes a platform admin through to the shell", async () => {
@@ -112,33 +110,43 @@ describe("dashboard layout platform shortcut", () => {
   it("renders the workspace when the current organization is allowed", async () => {
     isCurrentUserPlatformAdmin.mockResolvedValue(false);
     getUserOrganizations.mockResolvedValue([organization]);
-    getCurrentOrganization.mockResolvedValue(organization);
+    getOrganizationResolution.mockResolvedValue({
+      current: organization,
+      accessible: [organization],
+      accessDenied: false,
+    });
 
     render(await DashboardLayout({ children: <div>content</div> }));
 
     expect(screen.getByText("content")).toBeInTheDocument();
-    expect(assertOrganizationEntitlement).toHaveBeenCalledWith(organization.id);
+    expect(screen.getAllByText("Acme Realty").length).toBeGreaterThan(0);
+    expect(getOrganizationResolution).toHaveBeenCalledWith([organization]);
   });
 
-  it("does not render tenant pages when organization access is denied", async () => {
+  it("shows the access-denied message when no accessible organization exists", async () => {
     isCurrentUserPlatformAdmin.mockResolvedValue(false);
     getUserOrganizations.mockResolvedValue([organization]);
-    getCurrentOrganization.mockResolvedValue(organization);
-    vi.mocked(assertOrganizationEntitlement).mockRejectedValue(new TenantAccessError());
+    getOrganizationResolution.mockResolvedValue({
+      current: null,
+      accessible: [],
+      accessDenied: true,
+    });
 
     render(await DashboardLayout({ children: <div>content</div> }));
 
     expect(screen.queryByText("content")).not.toBeInTheDocument();
+    expect(screen.queryByText("Acme Realty")).not.toBeInTheDocument();
     expect(
       screen.getByText("You do not have access to this organization.")
     ).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Overview" })).toBeInTheDocument();
+    expect(getOrganizationResolution).toHaveBeenCalledWith([organization]);
   });
 
   it("does not render the workspace when the entitlement lookup fails", async () => {
     isCurrentUserPlatformAdmin.mockResolvedValue(false);
-    getCurrentOrganization.mockResolvedValue(organization);
-    vi.mocked(assertOrganizationEntitlement).mockRejectedValue(new OperationalError());
+    getUserOrganizations.mockResolvedValue([organization]);
+    getOrganizationResolution.mockRejectedValue(new OperationalError());
 
     await expect(
       DashboardLayout({ children: <div>content</div> })

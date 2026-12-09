@@ -5,9 +5,11 @@
  */
 import "server-only";
 import { cookies } from "next/headers";
+import { unstable_rethrow } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
-import { AuthenticationError } from "@/lib/errors";
+import { AuthenticationError, TenantAccessError } from "@/lib/errors";
 import type { Profile, OrganizationWithRole } from "@/lib/db/types";
+import { assertOrganizationEntitlement } from "@/modules/entitlements/enforce";
 import {
   resolveCurrentOrganization,
   CURRENT_ORGANIZATION_COOKIE,
@@ -118,15 +120,68 @@ export async function getUserOrganizations(): Promise<OrganizationWithRole[]> {
     }));
 }
 
+export interface OrganizationResolution {
+  current: OrganizationWithRole | null;
+  accessible: OrganizationWithRole[];
+  accessDenied: boolean;
+}
+
 /**
- * Returns the workspace the dashboard should load: cookie selection if valid,
- * otherwise a business org instead of a personal signup workspace.
+ * Keeps memberships that pass the shared entitlement check.
+ * A denial removes only that organization. A lookup failure fails closed.
+ * The cookie is not an input: an id the user does not belong to is never checked.
+ */
+async function selectAccessibleOrganizations(
+  organizations: OrganizationWithRole[]
+): Promise<OrganizationWithRole[]> {
+  const checks = await Promise.all(
+    organizations.map(async (organization) => {
+      try {
+        await assertOrganizationEntitlement(organization.id);
+        return organization;
+      } catch (error) {
+        unstable_rethrow(error);
+        if (error instanceof TenantAccessError) {
+          return null;
+        }
+        throw error;
+      }
+    })
+  );
+
+  return checks.filter(
+    (organization): organization is OrganizationWithRole => organization !== null
+  );
+}
+
+/**
+ * Resolves the dashboard workspace from memberships the caller already holds.
+ * The current-organization cookie selects among organizations that pass
+ * assertOrganizationEntitlement. It cannot add an organization.
+ */
+export async function getOrganizationResolution(
+  organizations?: OrganizationWithRole[]
+): Promise<OrganizationResolution> {
+  const memberships = organizations ?? (await getUserOrganizations());
+  const accessible = await selectAccessibleOrganizations(memberships);
+  const cookieStore = await cookies();
+  const preferredId = cookieStore.get(CURRENT_ORGANIZATION_COOKIE)?.value ?? null;
+
+  return {
+    current: resolveCurrentOrganization(accessible, preferredId),
+    accessible,
+    accessDenied: memberships.length > 0 && accessible.length === 0,
+  };
+}
+
+/**
+ * Returns the workspace the dashboard should load: an accessible cookie
+ * selection if valid, otherwise a business org instead of a personal
+ * signup workspace. Organizations that fail entitlement are omitted.
  */
 export async function getCurrentOrganization(
   organizations?: OrganizationWithRole[]
 ): Promise<OrganizationWithRole | null> {
-  const list = organizations ?? (await getUserOrganizations());
-  const cookieStore = await cookies();
-  const preferredId = cookieStore.get(CURRENT_ORGANIZATION_COOKIE)?.value ?? null;
-  return resolveCurrentOrganization(list, preferredId);
+  const resolution = await getOrganizationResolution(organizations);
+  return resolution.current;
 }
