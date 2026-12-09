@@ -40,6 +40,8 @@ vi.mock("@/modules/entitlements/enforce", async () => {
   };
 });
 
+import { createAdminClient } from "@/lib/supabase/admin";
+import { createClient } from "@/lib/supabase/server";
 import {
   assertOrganizationEntitlement,
   organizationEntitlementAllowsAccess,
@@ -47,6 +49,7 @@ import {
 import {
   getCurrentOrganization,
   getOrganizationResolution,
+  getUserOrganizations,
 } from "@/modules/auth/queries";
 
 const ACTIVE = "aaaaaaaa-0000-4000-8000-000000000001";
@@ -167,15 +170,31 @@ describe("dashboard organization resolution", () => {
     await expect(getCurrentOrganization([suspended, active])).resolves.toEqual(active);
   });
 
-  it("does not report access denial when the user has no organizations", async () => {
-    const resolution = await getOrganizationResolution([]);
+  it("does not invent a workspace when the membership query returns no rows", async () => {
+    const userId = "11111111-1111-4111-8111-111111111111";
+    cookieJar.value = FORGED;
+    vi.mocked(createClient).mockResolvedValue({
+      auth: {
+        getUser: async () => ({ data: { user: { id: userId } } }),
+      },
+      from: () => ({
+        select: () => ({
+          eq: async () => ({ data: [], error: null }),
+        }),
+      }),
+    } as never);
 
-    expect(resolution).toEqual({
+    const hiddenMembership = {
       current: null,
       accessible: [],
       accessDenied: false,
-    });
+    };
+
+    await expect(getUserOrganizations()).resolves.toEqual([]);
+    await expect(getOrganizationResolution()).resolves.toEqual(hiddenMembership);
+    await expect(getOrganizationResolution([])).resolves.toEqual(hiddenMembership);
     expect(assertOrganizationEntitlement).not.toHaveBeenCalled();
+    expect(createAdminClient).not.toHaveBeenCalled();
   });
 
   it("fails closed when the entitlement lookup fails", async () => {
