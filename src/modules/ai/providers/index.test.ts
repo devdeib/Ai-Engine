@@ -30,7 +30,11 @@ describe("createAiProvider", () => {
     process.env = originalEnv;
   });
 
-  it("defaults to the mock provider when no key is configured", async () => {
+  it("retains the mock fallback in local development when no provider is configured", async () => {
+    vi.stubEnv("NODE_ENV", "development");
+    delete process.env.VERCEL_ENV;
+    delete process.env.AI_PROVIDER;
+    delete process.env.OPENAI_API_KEY;
     const { createAiProvider } = await import("@/modules/ai/providers/index");
     expect(createAiProvider().name).toBe("mock");
   });
@@ -42,7 +46,9 @@ describe("createAiProvider", () => {
     expect(createAiProvider().name).toBe("openai");
   });
 
-  it("uses the mock provider when AI_PROVIDER=mock even if a key exists", async () => {
+  it("returns the mock provider when AI_PROVIDER=mock in local development", async () => {
+    vi.stubEnv("NODE_ENV", "development");
+    delete process.env.VERCEL_ENV;
     process.env.AI_PROVIDER = "mock";
     process.env.OPENAI_API_KEY = "sk-test";
     const { createAiProvider } = await import("@/modules/ai/providers/index");
@@ -64,13 +70,21 @@ describe("createAiProvider", () => {
     expectProviderConfigError(() => createAiProvider());
   });
 
-  it("keeps explicit mock available even in production-like runtimes", async () => {
-    vi.stubEnv("NODE_ENV", "production");
+  it("throws when AI_PROVIDER=mock and VERCEL_ENV=production", async () => {
     process.env.VERCEL_ENV = "production";
+    process.env.AI_PROVIDER = "mock";
+    process.env.OPENAI_API_KEY = "sk-test";
+    const { createAiProvider } = await import("@/modules/ai/providers/index");
+    expectProviderConfigError(() => createAiProvider());
+  });
+
+  it("throws when AI_PROVIDER=mock and VERCEL_ENV=preview", async () => {
+    vi.stubEnv("NODE_ENV", "development");
+    process.env.VERCEL_ENV = "preview";
     process.env.AI_PROVIDER = "mock";
     delete process.env.OPENAI_API_KEY;
     const { createAiProvider } = await import("@/modules/ai/providers/index");
-    expect(createAiProvider().name).toBe("mock");
+    expectProviderConfigError(() => createAiProvider());
   });
 
   it("fails closed on Vercel preview when OpenAI is not configured", async () => {
