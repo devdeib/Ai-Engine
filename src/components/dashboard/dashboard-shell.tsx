@@ -184,8 +184,12 @@ function SidebarContent({
       ) : null}
 
       <nav className="flex-1 overflow-y-auto px-3 py-3">
-        <NavSection title="Main" items={mainNav} pathname={pathname} />
-        <NavSection title="Workspace" items={workspaceNav} pathname={pathname} />
+        {currentOrganization ? (
+          <>
+            <NavSection title="Main" items={mainNav} pathname={pathname} />
+            <NavSection title="Workspace" items={workspaceNav} pathname={pathname} />
+          </>
+        ) : null}
         {isPlatformAdmin ? (
           <NavSection title="Platform" items={platformNav} pathname={pathname} />
         ) : null}
