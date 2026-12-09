@@ -106,7 +106,9 @@ describe("dashboard layout platform shortcut", () => {
 
     render(await DashboardLayout({ children: <div>content</div> }));
 
-    expect(screen.getByRole("link", { name: "Overview" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Overview" })).not.toBeInTheDocument();
+    expect(screen.getByText("Agent User")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Sign out" })).toBeInTheDocument();
     expect(screen.queryByRole("link", { name: "Platform Admin" })).not.toBeInTheDocument();
     expect(redirectMock).not.toHaveBeenCalled();
   });
@@ -124,6 +126,8 @@ describe("dashboard layout platform shortcut", () => {
 
     expect(screen.getByText("content")).toBeInTheDocument();
     expect(screen.getAllByText("Acme Realty").length).toBeGreaterThan(0);
+    expect(screen.getAllByRole("link", { name: "Overview" }).length).toBeGreaterThan(0);
+    expect(screen.getAllByRole("link", { name: "Leads" }).length).toBeGreaterThan(0);
     expect(getOrganizationResolution).toHaveBeenCalledWith([organization]);
   });
 
@@ -178,7 +182,10 @@ describe("dashboard layout platform shortcut", () => {
     expect(
       screen.getByText("You do not have access to this organization.")
     ).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Overview" })).toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Overview" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Leads" })).not.toBeInTheDocument();
+    expect(screen.getByText("Agent User")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Sign out" })).toBeInTheDocument();
     expect(getOrganizationResolution).toHaveBeenCalledWith([organization]);
   });
 

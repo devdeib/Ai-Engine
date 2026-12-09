@@ -116,6 +116,60 @@ describe("DashboardShell navigation", () => {
     }
   });
 
+  it("hides workspace links when no organization is accessible", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <DashboardShell
+        profile={profile}
+        organizations={[]}
+        currentOrganization={null}
+        isPlatformAdmin
+      >
+        <div>content</div>
+      </DashboardShell>
+    );
+
+    expect(screen.queryByRole("link", { name: "Overview" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Leads" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Conversations" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Activity" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Follow-ups" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Appointments" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Channels" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Channel Identities" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "AI Agent" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Settings" })).not.toBeInTheDocument();
+    expect(screen.getByText("Agent User")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Sign out" })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Platform Admin" })).toHaveAttribute(
+      "href",
+      "/admin"
+    );
+
+    await user.click(screen.getByRole("button", { name: "Open menu" }));
+    expect(screen.queryByRole("link", { name: "Leads" })).not.toBeInTheDocument();
+    expect(screen.getAllByRole("link", { name: "Platform Admin" })).toHaveLength(2);
+    expect(screen.getAllByRole("button", { name: "Sign out" })).toHaveLength(2);
+
+    rerender(
+      <DashboardShell
+        profile={profile}
+        organizations={[organization]}
+        currentOrganization={organization}
+        isPlatformAdmin={false}
+      >
+        <div>content</div>
+      </DashboardShell>
+    );
+
+    expect(screen.getAllByRole("link", { name: "Overview" }).length).toBeGreaterThan(0);
+    expect(screen.getAllByRole("link", { name: "Leads" }).length).toBeGreaterThan(0);
+    expect(screen.getAllByRole("link", { name: "Settings" }).length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Agent User").length).toBeGreaterThan(0);
+    expect(screen.getAllByRole("button", { name: "Sign out" }).length).toBeGreaterThan(0);
+    expect(screen.queryByRole("link", { name: "Platform Admin" })).not.toBeInTheDocument();
+  });
+
   it("shows a Platform Admin link only for a platform admin", async () => {
     const user = userEvent.setup();
     const { rerender } = render(
