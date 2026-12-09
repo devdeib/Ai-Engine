@@ -3,15 +3,23 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthenticationError } from "@/lib/errors";
 import type { PlatformOrganizationDetails } from "@/modules/platform-admin/organization-details";
 
-const { redirectMock, refreshMock, grantOrganizationAccess, revokeOrganizationAccess } =
-  vi.hoisted(() => ({
-    redirectMock: vi.fn((url: string) => {
-      throw new Error(`REDIRECT:${url}`);
-    }),
-    refreshMock: vi.fn(),
-    grantOrganizationAccess: vi.fn(),
-    revokeOrganizationAccess: vi.fn(),
-  }));
+const {
+  redirectMock,
+  refreshMock,
+  grantOrganizationAccess,
+  revokeOrganizationAccess,
+  suspendOrganizationAccess,
+  reactivateOrganizationAccess,
+} = vi.hoisted(() => ({
+  redirectMock: vi.fn((url: string) => {
+    throw new Error(`REDIRECT:${url}`);
+  }),
+  refreshMock: vi.fn(),
+  grantOrganizationAccess: vi.fn(),
+  revokeOrganizationAccess: vi.fn(),
+  suspendOrganizationAccess: vi.fn(),
+  reactivateOrganizationAccess: vi.fn(),
+}));
 const requirePlatformAdmin = vi.fn();
 const getPlatformOrganizationDetails = vi.fn();
 
@@ -25,6 +33,9 @@ vi.mock("next/navigation", () => ({
 vi.mock("@/modules/platform-admin/organization-access", () => ({
   grantOrganizationAccess: (...args: unknown[]) => grantOrganizationAccess(...args),
   revokeOrganizationAccess: (...args: unknown[]) => revokeOrganizationAccess(...args),
+  suspendOrganizationAccess: (...args: unknown[]) => suspendOrganizationAccess(...args),
+  reactivateOrganizationAccess: (...args: unknown[]) =>
+    reactivateOrganizationAccess(...args),
 }));
 
 vi.mock("@/modules/platform-admin/require-platform-admin", () => ({
@@ -55,7 +66,7 @@ const details: PlatformOrganizationDetails = {
   description: "Coastal homes",
   createdAt: "2026-12-01T00:00:00.000Z",
   updatedAt: "2026-12-03T00:00:00.000Z",
-  deleted: true,
+  deleted: false,
   members: [
     {
       displayName: "Ada Lovelace",
@@ -121,6 +132,8 @@ describe("organization details page", () => {
     });
     grantOrganizationAccess.mockReset();
     revokeOrganizationAccess.mockReset();
+    suspendOrganizationAccess.mockReset();
+    reactivateOrganizationAccess.mockReset();
     refreshMock.mockReset();
     getPlatformOrganizationDetails.mockResolvedValue({
       status: "ok",
@@ -140,7 +153,7 @@ describe("organization details page", () => {
       "href",
       "/admin/organizations"
     );
-    expect(screen.getByText("Deleted")).toBeInTheDocument();
+    expect(screen.queryByText("Deleted")).not.toBeInTheDocument();
     expect(screen.getByText("Ada Lovelace")).toBeInTheDocument();
     expect(screen.getByText("Name unavailable")).toBeInTheDocument();
     expect(screen.getByText("Email unavailable")).toBeInTheDocument();
@@ -152,11 +165,39 @@ describe("organization details page", () => {
     expect(screen.getByText("Platform admin")).toBeInTheDocument();
     expect(document.body.textContent).not.toContain(USER_ID);
     expect(screen.getByRole("button", { name: "Revoke access" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Reactivate organization" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Grant access" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Suspend organization" })).not.toBeInTheDocument();
     expect(
       screen.queryByText(/Granting access does not remove the suspension/i)
     ).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /suspend|delete|save|invite|billing/i })).not.toBeInTheDocument();
+  });
+
+  it("hides grant, revoke, suspend, and reactivate controls for a deleted organization", async () => {
+    getPlatformOrganizationDetails.mockResolvedValue({
+      status: "ok",
+      details: { ...details, deleted: true },
+    });
+
+    render(
+      await AdminOrganizationDetailsPage({
+        params: Promise.resolve({ organizationId: ORG_ID }),
+      })
+    );
+
+    expect(screen.getByText("Deleted")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Northwind Realty" })).toBeInTheDocument();
+    expect(screen.getByText("Ada Lovelace")).toBeInTheDocument();
+    expect(screen.getByText("suspend")).toBeInTheDocument();
+    expect(screen.getAllByText("Billing review").length).toBeGreaterThan(0);
+    expect(screen.queryByRole("button", { name: "Grant access" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Revoke access" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Suspend organization" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Reactivate organization" })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Reason")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Suspension reason")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Reactivation reason")).not.toBeInTheDocument();
   });
 
   it("shows grant access when the source is not free access", async () => {
@@ -372,6 +413,216 @@ describe("organization details page", () => {
     });
     expect(await screen.findByText("Free access granted.")).toBeInTheDocument();
     expect(refreshMock).toHaveBeenCalledTimes(1);
+    expect(suspendOrganizationAccess).not.toHaveBeenCalled();
+    expect(reactivateOrganizationAccess).not.toHaveBeenCalled();
+  });
+
+  it("shows suspend when the organization is not suspended", async () => {
+    getPlatformOrganizationDetails.mockResolvedValue({
+      status: "ok",
+      details: {
+        ...details,
+        entitlement: {
+          ...details.entitlement,
+          status: "active",
+          accessSource: "manual_grant",
+        },
+      },
+    });
+
+    render(
+      await AdminOrganizationDetailsPage({
+        params: Promise.resolve({ organizationId: ORG_ID }),
+      })
+    );
+
+    expect(screen.getByRole("button", { name: "Suspend organization" })).toBeInTheDocument();
+    expect(screen.getByText("Suspending blocks company access. Company data is not deleted.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Reactivate organization" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Revoke access" })).toBeInTheDocument();
+  });
+
+  it("shows that reactivation does not grant a missing access source", async () => {
+    getPlatformOrganizationDetails.mockResolvedValue({
+      status: "ok",
+      details: {
+        ...details,
+        entitlement: {
+          ...details.entitlement,
+          status: "suspended",
+          accessSource: "none",
+        },
+      },
+    });
+
+    render(
+      await AdminOrganizationDetailsPage({
+        params: Promise.resolve({ organizationId: ORG_ID }),
+      })
+    );
+
+    expect(screen.getByRole("button", { name: "Reactivate organization" })).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "Reactivation does not grant access when the organization has no access source."
+      )
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Suspend organization" })).not.toBeInTheDocument();
+  });
+
+  it("requires a reason before suspending", async () => {
+    getPlatformOrganizationDetails.mockResolvedValue({
+      status: "ok",
+      details: {
+        ...details,
+        entitlement: {
+          ...details.entitlement,
+          status: "active",
+          accessSource: "manual_grant",
+        },
+      },
+    });
+
+    render(
+      await AdminOrganizationDetailsPage({
+        params: Promise.resolve({ organizationId: ORG_ID }),
+      })
+    );
+
+    const reason = screen.getByLabelText("Suspension reason");
+    expect(reason).toBeRequired();
+    fireEvent.submit(reason.closest("form")!);
+
+    expect(screen.getByText("A reason is required.")).toBeInTheDocument();
+    expect(suspendOrganizationAccess).not.toHaveBeenCalled();
+    expect(grantOrganizationAccess).not.toHaveBeenCalled();
+  });
+
+  it("shows suspension success and refreshes after a valid reason", async () => {
+    getPlatformOrganizationDetails.mockResolvedValue({
+      status: "ok",
+      details: {
+        ...details,
+        entitlement: {
+          ...details.entitlement,
+          status: "active",
+          accessSource: "manual_grant",
+        },
+      },
+    });
+    suspendOrganizationAccess.mockResolvedValue({
+      ok: true,
+      data: {
+        organizationId: ORG_ID,
+        action: "suspend",
+        status: "suspended",
+        accessSource: "manual_grant",
+        idempotent: false,
+      },
+    });
+
+    render(
+      await AdminOrganizationDetailsPage({
+        params: Promise.resolve({ organizationId: ORG_ID }),
+      })
+    );
+
+    fireEvent.change(screen.getByLabelText("Suspension reason"), {
+      target: { value: "  ops hold  " },
+    });
+    fireEvent.submit(screen.getByLabelText("Suspension reason").closest("form")!);
+
+    expect(
+      await screen.findByText("Organization suspended. Company data is unchanged.")
+    ).toBeInTheDocument();
+    expect(suspendOrganizationAccess).toHaveBeenCalledWith({
+      organizationId: ORG_ID,
+      reason: "ops hold",
+    });
+    expect(refreshMock).toHaveBeenCalledTimes(1);
+    expect(grantOrganizationAccess).not.toHaveBeenCalled();
+    expect(revokeOrganizationAccess).not.toHaveBeenCalled();
+  });
+
+  it("shows the RPC error and does not refresh when reactivation is rejected", async () => {
+    reactivateOrganizationAccess.mockResolvedValue({
+      ok: false,
+      error: {
+        code: "ACCESS_SOURCE_NONE",
+        message: "Reactivation cannot grant access when the organization has no access source.",
+      },
+    });
+
+    render(
+      await AdminOrganizationDetailsPage({
+        params: Promise.resolve({ organizationId: ORG_ID }),
+      })
+    );
+
+    fireEvent.change(screen.getByLabelText("Reactivation reason"), {
+      target: { value: "restore access" },
+    });
+    fireEvent.submit(screen.getByLabelText("Reactivation reason").closest("form")!);
+
+    expect(
+      await screen.findByText(
+        "Reactivation cannot grant access when the organization has no access source."
+      )
+    ).toBeInTheDocument();
+    expect(screen.queryByText("Organization reactivated.")).not.toBeInTheDocument();
+    expect(refreshMock).not.toHaveBeenCalled();
+    expect(grantOrganizationAccess).not.toHaveBeenCalled();
+  });
+
+  it("ignores a second suspend submit before the pending state renders", async () => {
+    getPlatformOrganizationDetails.mockResolvedValue({
+      status: "ok",
+      details: {
+        ...details,
+        entitlement: {
+          ...details.entitlement,
+          status: "active",
+          accessSource: "manual_grant",
+        },
+      },
+    });
+    let release: (value: unknown) => void = () => undefined;
+    suspendOrganizationAccess.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          release = resolve;
+        })
+    );
+
+    render(
+      await AdminOrganizationDetailsPage({
+        params: Promise.resolve({ organizationId: ORG_ID }),
+      })
+    );
+
+    const form = screen.getByLabelText("Suspension reason").closest("form")!;
+    fireEvent.change(screen.getByLabelText("Suspension reason"), {
+      target: { value: "ops hold" },
+    });
+    await act(async () => {
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    });
+
+    expect(suspendOrganizationAccess).toHaveBeenCalledTimes(1);
+    release({
+      ok: true,
+      data: {
+        organizationId: ORG_ID,
+        action: "suspend",
+        status: "suspended",
+        accessSource: "manual_grant",
+        idempotent: false,
+      },
+    });
+    expect(
+      await screen.findByText("Organization suspended. Company data is unchanged.")
+    ).toBeInTheDocument();
   });
 
   it("shows a not-found state without loading a missing record's fields", async () => {

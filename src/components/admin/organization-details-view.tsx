@@ -13,6 +13,7 @@ import type {
 } from "@/modules/platform-admin/organization-details";
 import type { PlatformOrganizationEntitlementStatus } from "@/modules/platform-admin/organizations";
 import { OrganizationAccessControls } from "@/components/admin/organization-access-controls";
+import { OrganizationLifecycleControls } from "@/components/admin/organization-lifecycle-controls";
 import { cn, formatDate, formatDateTime } from "@/lib/utils";
 
 const STATUS_LABEL: Record<PlatformOrganizationEntitlementStatus, string> = {
@@ -222,11 +223,20 @@ export function OrganizationDetailsView({
           ) : (
             <p className="text-muted-foreground">No entitlement record is stored for this company.</p>
           )}
-          <OrganizationAccessControls
-            organizationId={organizationId}
-            status={details.entitlement?.status ?? "unknown"}
-            accessSource={details.entitlement?.accessSource ?? null}
-          />
+          {details.deleted ? null : (
+            <>
+              <OrganizationAccessControls
+                organizationId={organizationId}
+                status={details.entitlement?.status ?? "unknown"}
+                accessSource={details.entitlement?.accessSource ?? null}
+              />
+              <OrganizationLifecycleControls
+                organizationId={organizationId}
+                status={details.entitlement?.status ?? "unknown"}
+                accessSource={details.entitlement?.accessSource ?? null}
+              />
+            </>
+          )}
         </CardContent>
       </Card>
 
